@@ -1,0 +1,8 @@
+/target
+/vitopdf_output
+/design_stitch
+/vitopdf_source.zip
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db

@@ -1,0 +1,18 @@
+[package]
+name = "vitopdf"
+version = "0.1.0"
+edition = "2024"
+description = "VitoPDF - Fast, standalone single-exe PDF toolkit in pure Rust"
+
+[dependencies]
+eframe = "0.31"
+rfd = "0.15"
+lopdf = "0.36"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
