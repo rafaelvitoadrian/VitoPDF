@@ -41,6 +41,20 @@ jobs:
       - name: Build optimized single-exe
         run: cargo build --release --locked
 
+      - name: Sign Windows executable (if certificate secrets configured)
+        if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' }}
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /fd SHA256 /f $pfxPath /p $env:CERT_PASS /tr http://timestamp.digicert.com /td SHA256 target/release/vitopdf.exe
+          Remove-Item $pfxPath -Force
+
       - name: Package executable and SHA-256 checksum
         shell: pwsh
         run: |

@@ -1283,7 +1283,7 @@ impl VitoPdfApp {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                     draw_badge_box(
                                         ui,
-                                        "v0.1.0",
+                                        concat!("v", env!("CARGO_PKG_VERSION")),
                                         p.subtle_bg(self.dark_mode),
                                         p.on_surface_variant,
                                         Some(p.outline_variant),
@@ -4919,12 +4919,40 @@ fn secondary_full_button(
     enabled && resp.clicked()
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        lp_operation: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show_cmd: i32,
+    ) -> isize;
+}
+
 fn open_in_os(path: &Path) {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn();
+        use std::os::windows::ffi::OsStrExt;
+        // Native ShellExecuteW avoids spawning cmd.exe from a GUI binary.
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let file: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            );
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
