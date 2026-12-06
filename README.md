@@ -16,7 +16,7 @@ Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak p
 
 ### Workspace Alat & Pratinjau Langsung
 
-Lihat pratinjau halaman, kapasitas gabungan 5 MB, urutan halaman, rotasi, penomoran, dan watermark sebelum file disimpan.
+Lihat cuplikan teks dan simulasi urutan, rotasi, penomoran, atau watermark sebelum menyimpan. Batas 5 MB berlaku untuk setiap file masukan dan keluaran.
 
 ![Workspace Gabung PDF dan Pratinjau Langsung](docs/screenshots/workspace-gabung.png)
 

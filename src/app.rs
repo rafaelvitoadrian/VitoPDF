@@ -1,6 +1,6 @@
 use crate::pdf_ops::{
-    self, ImagePageSize, OutputFileItem, PageNumberFormat, PageNumberOptions, PagePreview, PdfInfo,
-    PdfMetadata, Position, SplitMode, WatermarkOptions, WatermarkPlacement, MAX_FILE_SIZE_BYTES,
+    self, ImagePageSize, MAX_FILE_SIZE_BYTES, OutputFileItem, PageNumberFormat, PageNumberOptions,
+    PagePreview, PdfInfo, PdfMetadata, Position, SplitMode, WatermarkOptions, WatermarkPlacement,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, Vec2};
 use std::collections::HashSet;
@@ -10,8 +10,6 @@ use std::time::SystemTime;
 
 const BRAND_RED: Color32 = Color32::from_rgb(229, 50, 45);
 const SAFE_GREEN: Color32 = Color32::from_rgb(38, 150, 86);
-const ACCENT_BLUE: Color32 = Color32::from_rgb(43, 124, 233);
-const ACCENT_PURPLE: Color32 = Color32::from_rgb(124, 77, 255);
 const SOURCE_PALETTE: [Color32; 6] = [
     Color32::from_rgb(229, 50, 45),
     Color32::from_rgb(43, 124, 233),
@@ -26,8 +24,6 @@ struct ThemePalette {
     primary: Color32,
     primary_btn: Color32,
     on_primary_btn: Color32,
-    primary_container: Color32,
-    on_primary_container: Color32,
     secondary: Color32,
     on_secondary: Color32,
     secondary_container: Color32,
@@ -52,8 +48,6 @@ impl ThemePalette {
                 primary: Color32::from_rgb(240, 82, 77),
                 primary_btn: Color32::from_rgb(201, 36, 32),
                 on_primary_btn: Color32::WHITE,
-                primary_container: Color32::from_rgb(59, 21, 22),
-                on_primary_container: Color32::from_rgb(255, 218, 214),
                 secondary: Color32::from_rgb(56, 178, 108),
                 on_secondary: Color32::from_rgb(5, 32, 16),
                 secondary_container: Color32::from_rgb(17, 51, 32),
@@ -75,21 +69,19 @@ impl ThemePalette {
                 primary: Color32::from_rgb(201, 36, 32),
                 primary_btn: Color32::from_rgb(201, 36, 32),
                 on_primary_btn: Color32::WHITE,
-                primary_container: Color32::from_rgb(253, 236, 236),
-                on_primary_container: Color32::from_rgb(139, 17, 14),
                 secondary: Color32::from_rgb(31, 122, 70),
                 on_secondary: Color32::WHITE,
                 secondary_container: Color32::from_rgb(232, 247, 238),
                 on_secondary_container: Color32::from_rgb(19, 82, 46),
-                surface: Color32::from_rgb(245, 247, 251),
+                surface: Color32::from_rgb(247, 246, 244),
                 surface_container_lowest: Color32::WHITE,
-                surface_container_low: Color32::from_rgb(249, 250, 253),
-                surface_container: Color32::from_rgb(240, 243, 249),
-                surface_container_high: Color32::from_rgb(230, 235, 243),
+                surface_container_low: Color32::from_rgb(249, 248, 246),
+                surface_container: Color32::from_rgb(242, 237, 234),
+                surface_container_high: Color32::from_rgb(235, 227, 222),
                 on_surface: Color32::from_rgb(17, 24, 39),
                 on_surface_variant: Color32::from_rgb(82, 96, 117),
                 outline: Color32::from_rgb(148, 163, 184),
-                outline_variant: Color32::from_rgb(225, 230, 239),
+                outline_variant: Color32::from_rgb(230, 222, 215),
                 error_container: Color32::from_rgb(253, 236, 236),
                 on_error_container: Color32::from_rgb(139, 17, 14),
             }
@@ -154,37 +146,20 @@ impl Tool {
         }
     }
 
-    pub fn badge(&self) -> &'static str {
-        match self {
-            Tool::Merge => "MERGE",
-            Tool::Split => "SPLIT",
-            Tool::Compress => "OPT",
-            Tool::RemovePages => "DEL",
-            Tool::ExtractPages => "EXT",
-            Tool::ReorderPages => "SORT",
-            Tool::Rotate => "ROT",
-            Tool::PageNumbers => "123",
-            Tool::Watermark => "WM",
-            Tool::ImagesToPdf => "IMG",
-            Tool::Unlock => "KEY",
-            Tool::InfoMetadata => "INFO",
-        }
-    }
-
     pub fn description(&self) -> &'static str {
         match self {
-            Tool::Merge => "Gabungkan beberapa file PDF menjadi satu dokumen secara berurutan.",
-            Tool::Split => "Pisahkan satu PDF menjadi beberapa file berdasarkan rentang atau jumlah halaman.",
-            Tool::Compress => "Kecilkan ukuran file PDF dengan kompresi stream & pembersihan objek.",
-            Tool::RemovePages => "Hapus halaman tertentu yang tidak diperlukan dari dokumen PDF.",
-            Tool::ExtractPages => "Ambil halaman tertentu dan simpan menjadi file PDF baru.",
-            Tool::ReorderPages => "Susun ulang urutan halaman sesuai keinginan atau balik seluruh urutan.",
-            Tool::Rotate => "Putar halaman PDF 90°, 180°, atau 270° untuk semua atau sebagian halaman.",
-            Tool::PageNumbers => "Tambahkan penomoran halaman otomatis dengan posisi & format kustom.",
-            Tool::Watermark => "Tambahkan teks watermark transparan pada setiap halaman PDF.",
-            Tool::ImagesToPdf => "Konversi gambar JPG, PNG, BMP, atau WebP menjadi satu file PDF.",
-            Tool::Unlock => "Hapus proteksi password dari PDF yang terkunci (dengan password benar).",
-            Tool::InfoMetadata => "Lihat informasi detail PDF dan ubah Judul, Penulis, Subjek, serta Kata Kunci.",
+            Tool::Merge => "Satukan beberapa PDF dalam satu dokumen.",
+            Tool::Split => "Bagi PDF per rentang atau jumlah halaman.",
+            Tool::Compress => "Kecilkan ukuran PDF dengan kompresi lossless.",
+            Tool::RemovePages => "Buang halaman yang tidak diperlukan.",
+            Tool::ExtractPages => "Simpan halaman pilihan sebagai PDF baru.",
+            Tool::ReorderPages => "Susun ulang atau balik urutan halaman.",
+            Tool::Rotate => "Putar halaman 90°, 180°, atau 270°.",
+            Tool::PageNumbers => "Atur posisi dan format nomor halaman.",
+            Tool::Watermark => "Tambahkan watermark teks dengan opasitas yang bisa diatur.",
+            Tool::ImagesToPdf => "Satukan JPG, PNG, BMP, dan WebP dalam PDF.",
+            Tool::Unlock => "Lepas proteksi PDF dengan kata sandi yang valid.",
+            Tool::InfoMetadata => "Lihat detail PDF dan edit metadatanya.",
         }
     }
 
@@ -601,6 +576,12 @@ impl VitoPdfApp {
             .collect();
 
         if filtered.is_empty() {
+            let formats = if is_img {
+                "JPG, PNG, BMP, atau WebP"
+            } else {
+                "PDF"
+            };
+            self.status = JobStatus::Error(format!("Pilih file berformat {formats}."));
             return;
         }
 
@@ -613,9 +594,11 @@ impl VitoPdfApp {
             }
         }
 
-        if !rejected_msgs.is_empty() {
-            self.status = JobStatus::Error(rejected_msgs.join("\n"));
-        }
+        self.status = if rejected_msgs.is_empty() {
+            JobStatus::Idle
+        } else {
+            JobStatus::Error(rejected_msgs.join("\n"))
+        };
 
         if valid_paths.is_empty() {
             return;
@@ -1005,190 +988,63 @@ impl eframe::App for VitoPdfApp {
         let p = self.palette();
         let is_running = matches!(self.status, JobStatus::Running(_));
 
-        egui::TopBottomPanel::top("top_bar")
-            .exact_height(64.0)
-            .show_separator_line(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.surface_container_lowest)
-                    .inner_margin(egui::Margin::ZERO)
-                    .stroke(Stroke::NONE),
-            )
-            .show(ctx, |ui| {
-                let panel_rect = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(panel_rect.left(), panel_rect.bottom() - 0.5),
-                        Pos2::new(panel_rect.right(), panel_rect.bottom() - 0.5),
-                    ],
-                    Stroke::new(1.0_f32, p.outline_variant),
-                );
-                let avail_w = ui.available_width().max(320.0);
-                let container_w = avail_w.min(1280.0);
-                let side_pad = ((avail_w - container_w) * 0.5 + 24.0).max(16.0);
-                let inner_w = (avail_w - side_pad * 2.0).max(280.0);
+        let content_id = if self.show_output_folder {
+            "output"
+        } else {
+            self.active_tool.map_or("home", |tool| tool.title())
+        };
 
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(side_pad);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(inner_w, 64.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if self.show_output_folder {
-                                if nav_back_button(ui, true, self.dark_mode, &p) {
+        egui::TopBottomPanel::top("top_bar")
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(p.surface_container_lowest))
+            .show(ctx, |ui| {
+                page_layout(ui, 10, |ui| {
+                    ui.horizontal(|ui| {
+                        let show_label = ui.available_width() >= 540.0;
+                        if self.show_output_folder || self.active_tool.is_some() {
+                            if ui
+                                .add_enabled(
+                                    !is_running || self.show_output_folder,
+                                    egui::Button::new("‹ Kembali"),
+                                )
+                                .clicked()
+                            {
+                                if self.show_output_folder {
                                     self.show_output_folder = false;
                                     self.confirm_clear_all = false;
-                                }
-                                vertical_divider(ui, 22.0, p.outline_variant);
-                                draw_small_folder_icon(ui, 18.0, p.primary);
-                                ui.label(rt_bold("Folder Output VitoPDF", 18.0, p.on_surface));
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        if theme_toggle_button(ui, self.dark_mode, &p, false) {
-                                            self.dark_mode = !self.dark_mode;
-                                            self.apply_theme(ctx);
-                                        }
-                                        if inner_w >= 620.0 {
-                                            draw_badge_box(
-                                                ui,
-                                                "vitopdf_output/",
-                                                p.surface_container,
-                                                p.on_surface_variant,
-                                                Some(p.outline_variant),
-                                                8,
-                                                30.0,
-                                                12.0,
-                                                false,
-                                            );
-                                        }
-                                    },
-                                );
-                            } else if let Some(tool) = self.active_tool {
-                                if nav_back_button(ui, !is_running, self.dark_mode, &p) {
-                                    self.go_home();
-                                    return;
-                                }
-                                vertical_divider(ui, 22.0, p.outline_variant);
-                                draw_badge_box(
-                                    ui,
-                                    tool.badge(),
-                                    tool.accent_color(),
-                                    Color32::WHITE,
-                                    None,
-                                    6,
-                                    24.0,
-                                    11.0,
-                                    true,
-                                );
-                                ui.label(rt_bold(tool.title(), 18.0, p.on_surface));
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        if theme_toggle_button(ui, self.dark_mode, &p, false) {
-                                            self.dark_mode = !self.dark_mode;
-                                            self.apply_theme(ctx);
-                                        }
-                                        if folder_output_nav_button(
-                                            ui,
-                                            self.output_files.len(),
-                                            false,
-                                            self.dark_mode,
-                                            &p,
-                                        ) && !is_running
-                                        {
-                                            self.open_output_folder_view();
-                                        }
-                                        if inner_w >= 860.0 {
-                                            draw_pill_badge(
-                                                ui,
-                                                PillIcon::Shield,
-                                                "File Asli Aman • Tidak Diubah",
-                                                p.secondary_container,
-                                                p.on_secondary_container,
-                                                p.secondary,
-                                                Color32::from_rgba_unmultiplied(38, 150, 86, 55),
-                                            );
-                                        }
-                                    },
-                                );
-                            } else {
-                                draw_badge_box(
-                                    ui,
-                                    "PDF",
-                                    p.primary_btn,
-                                    Color32::WHITE,
-                                    None,
-                                    6,
-                                    28.0,
-                                    12.5,
-                                    true,
-                                );
-                                let brand_resp = ui.add(
-                                    egui::Button::new(rt_bold("VitoPDF", 19.5, p.on_surface))
-                                        .frame(false),
-                                );
-                                if brand_resp.hovered() {
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if brand_resp.clicked() {
+                                } else {
                                     self.go_home();
                                 }
-
-                                if inner_w >= 820.0 {
-                                    vertical_divider(ui, 22.0, p.outline_variant);
-                                    draw_pill_badge(
-                                        ui,
-                                        PillIcon::Shield,
-                                        "100% Offline & Aman",
-                                        p.secondary_container,
-                                        p.on_secondary_container,
-                                        p.secondary,
-                                        Color32::from_rgba_unmultiplied(38, 150, 86, 55),
-                                    );
-                                    draw_pill_badge(
-                                        ui,
-                                        PillIcon::Limit,
-                                        "Maks. 5 MB / file",
-                                        p.surface_container,
-                                        p.on_surface_variant,
-                                        p.on_surface_variant,
-                                        p.outline_variant,
-                                    );
-                                }
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        if theme_toggle_button(
-                                            ui,
-                                            self.dark_mode,
-                                            &p,
-                                            inner_w >= 620.0,
-                                        ) {
-                                            self.dark_mode = !self.dark_mode;
-                                            self.apply_theme(ctx);
-                                        }
-                                        if folder_output_nav_button(
-                                            ui,
-                                            self.output_files.len(),
-                                            self.show_output_folder,
-                                            self.dark_mode,
-                                            &p,
-                                        ) {
-                                            self.open_output_folder_view();
-                                        }
-                                    },
-                                );
                             }
-                        },
-                    );
+                        } else {
+                            let (mark, _) =
+                                ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::hover());
+                            ui.painter().rect_filled(mark, 7, p.primary_btn);
+                            draw_doc_icon(ui.painter(), mark.shrink(1.0), Color32::WHITE);
+                            ui.label(rt_bold("VitoPDF", 21.0, p.on_surface));
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme_toggle_button(ui, self.dark_mode, &p, show_label) {
+                                self.dark_mode = !self.dark_mode;
+                                self.apply_theme(ctx);
+                            }
+                            if !self.show_output_folder
+                                && ui
+                                    .add_enabled(
+                                        !is_running,
+                                        egui::Button::new(format!(
+                                            "Hasil ({})",
+                                            self.output_files.len()
+                                        )),
+                                    )
+                                    .on_hover_text("Lihat folder hasil")
+                                    .clicked()
+                            {
+                                self.open_output_folder_view();
+                            }
+                        });
+                    });
                 });
             });
 
@@ -1196,17 +1052,18 @@ impl eframe::App for VitoPdfApp {
             .frame(egui::Frame::new().fill(p.surface))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
+                    .id_salt(content_id)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_space(24.0);
-                        if self.show_output_folder {
-                            self.render_output_folder_view(ui);
-                        } else if let Some(tool) = self.active_tool {
-                            self.render_tool_workspace(ui, ctx, tool);
-                        } else {
-                            self.render_home_grid(ui);
-                        }
-                        ui.add_space(32.0);
+                        page_layout(ui, 24, |ui| {
+                            if self.show_output_folder {
+                                self.render_output_folder_view(ui);
+                            } else if let Some(tool) = self.active_tool {
+                                self.render_tool_workspace(ui, ctx, tool);
+                            } else {
+                                self.render_home_grid(ui);
+                            }
+                        });
                     });
             });
 
@@ -1217,8 +1074,15 @@ impl eframe::App for VitoPdfApp {
                 egui::Order::Foreground,
                 egui::Id::new("drop_overlay"),
             ));
-            painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(201, 36, 32, 36));
-            let badge_rect = Rect::from_center_size(screen.center(), Vec2::new(420.0, 68.0));
+            painter.rect_filled(
+                screen,
+                0.0,
+                Color32::from_rgba_unmultiplied(201, 36, 32, 36),
+            );
+            let badge_rect = Rect::from_center_size(
+                screen.center(),
+                Vec2::new((screen.width() - 32.0).min(320.0), 68.0),
+            );
             painter.rect(
                 badge_rect,
                 CornerRadius::same(12),
@@ -1229,7 +1093,7 @@ impl eframe::App for VitoPdfApp {
             painter.text(
                 screen.center(),
                 egui::Align2::CENTER_CENTER,
-                "Lepaskan file di sini untuk pratinjau & proses",
+                "Lepaskan file di sini",
                 font_bold(17.0),
                 p.primary,
             );
@@ -1240,309 +1104,157 @@ impl eframe::App for VitoPdfApp {
 impl VitoPdfApp {
     fn render_home_grid(&mut self, ui: &mut egui::Ui) {
         let p = self.palette();
-        let avail_w = ui.available_width().max(320.0);
-        let container_w = avail_w.min(1280.0);
-        let side_pad = ((avail_w - container_w) * 0.5 + 24.0).max(16.0);
-        let inner_w = (avail_w - side_pad * 2.0).max(280.0);
-        let compact = inner_w < 680.0;
-        let hero_pad: i8 = if compact { 16 } else { 24 };
-        let hero_title_size = if compact { 22.0 } else { 28.0 };
+        let width = ui.available_width();
 
-        ui.horizontal(|ui| {
-            ui.add_space(side_pad);
-            ui.vertical(|ui| {
-                ui.set_width(inner_w);
-
-                egui::Frame::new()
-                    .fill(p.surface_container_lowest)
-                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(egui::Margin::same(hero_pad))
-                    .show(ui, |ui| {
-                        ui.set_width((inner_w - (hero_pad as f32 * 2.0)).max(200.0));
-
-                        ui.horizontal_top(|ui| {
-                            let chip_reserve = if compact { 0.0 } else { 96.0 };
-                            let text_w = (ui.available_width() - chip_reserve).max(180.0);
-                            ui.vertical(|ui| {
-                                ui.set_width(text_w);
-                                ui.label(rt_bold(
-                                    "Studio PDF Offline: Cepat, Rapi & Aman",
-                                    hero_title_size,
-                                    p.on_surface,
-                                ));
-                                ui.add_space(8.0);
-                                ui.label(rt_body(
-                                    "Lihat pratinjau langsung setiap halaman sebelum menyimpan hasil. Seluruh pemrosesan berjalan 100% lokal di perangkat Anda sehingga file asli tidak pernah diubah atau diunggah ke server mana pun.",
-                                    13.5,
-                                    p.on_surface_variant,
-                                ));
-                            });
-
-                            if !compact {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    draw_badge_box(
-                                        ui,
-                                        concat!("v", env!("CARGO_PKG_VERSION")),
-                                        p.subtle_bg(self.dark_mode),
-                                        p.on_surface_variant,
-                                        Some(p.outline_variant),
-                                        8,
-                                        30.0,
-                                        12.0,
-                                        true,
-                                    );
-                                });
-                            }
-                        });
-
-                        ui.add_space(16.0);
-                        let (div_rect, _) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 1.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect_filled(div_rect, 0.0, p.outline_variant);
-                        ui.add_space(14.0);
-
-                        let pill_cols = if inner_w >= 860.0 {
-                            4
-                        } else if inner_w >= 500.0 {
-                            2
+        egui::Frame::new()
+            .fill(Color32::from_rgb(45, 29, 32))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(egui::Margin::same(if width >= 600.0 { 28 } else { 18 }))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                let intro = |ui: &mut egui::Ui| {
+                    ui.label(rt_bold(
+                        "Studio PDF\nuntuk kerja offline",
+                        if width >= 600.0 {
+                            39.0
+                        } else if width >= 370.0 {
+                            30.0
                         } else {
-                            1
-                        };
-                        let pill_gap = 12.0;
-                        let pill_w = (ui.available_width()
-                            - pill_gap * (pill_cols as f32 - 1.0))
-                            / pill_cols as f32;
-                        let features: [(FeatureIcon, &str, Color32); 4] = [
-                            (FeatureIcon::Lock, "File Asli Tidak Diubah", p.secondary),
-                            (FeatureIcon::Eye, "Pratinjau Sebelum Simpan", ACCENT_BLUE),
-                            (FeatureIcon::Offline, "Instan Tanpa Internet", p.primary),
-                            (FeatureIcon::Folder, "Output Terkelola Rapi", ACCENT_PURPLE),
-                        ];
-
-                        egui::Grid::new("hero_feature_pills")
-                            .spacing(Vec2::splat(pill_gap))
-                            .show(ui, |ui| {
-                                for (i, (icon, label, accent)) in features.iter().enumerate() {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(pill_w.max(120.0), 38.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().rect(
-                                        rect,
-                                        CornerRadius::same(8),
-                                        p.subtle_bg(self.dark_mode),
-                                        Stroke::new(1.0_f32, p.outline_variant),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    let icon_rect = Rect::from_center_size(
-                                        Pos2::new(rect.left() + 20.0, rect.center().y),
-                                        Vec2::splat(16.0),
-                                    );
-                                    draw_feature_icon(ui.painter(), icon_rect, *icon, *accent);
-                                    ui.painter().text(
-                                        Pos2::new(rect.left() + 34.0, rect.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        *label,
-                                        font_semibold(12.2),
-                                        p.on_surface,
-                                    );
-                                    if (i + 1) % pill_cols == 0 {
-                                        ui.end_row();
-                                    }
-                                }
-                            });
-                    });
-
-                ui.add_space(24.0);
-
-                ui.horizontal(|ui| {
-                    ui.label(rt_bold("Pilih Alat PDF", 19.0, p.on_surface));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(rt_body(
-                            "12 alat siap pakai secara offline",
-                            12.5,
-                            p.on_surface_variant,
-                        ));
-                    });
-                });
-
-                ui.add_space(14.0);
-
-                let cols = if inner_w >= 980.0 {
-                    4
-                } else if inner_w >= 700.0 {
-                    3
-                } else if inner_w >= 460.0 {
-                    2
-                } else {
-                    1
+                            26.0
+                        },
+                        Color32::from_rgb(255, 245, 234),
+                    ));
+                    ui.add_space(5.0);
+                    ui.label(rt_body(
+                        "Olah dokumen di perangkat Anda. Hasil disimpan terpisah dari file asli.",
+                        14.0,
+                        Color32::from_rgb(231, 204, 198),
+                    ));
                 };
-                let spacing = 16.0;
-                let card_w = (inner_w - spacing * (cols as f32 - 1.0)) / cols as f32;
-                let card_h = if cols >= 3 { 158.0 } else { 142.0 };
 
-                let mut clicked_tool: Option<Tool> = None;
-
-                egui::Grid::new("tools_grid")
-                    .spacing(Vec2::splat(spacing))
-                    .show(ui, |ui| {
-                        for (idx, &tool) in Tool::ALL.iter().enumerate() {
-                            let (rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(card_w, card_h),
-                                egui::Sense::click(),
-                            );
-
-                            let hovered = resp.hovered();
-                            let accent = tool.accent_color();
-                            let disp_accent = tool.display_accent(self.dark_mode);
-                            let hover_border = Color32::from_rgba_unmultiplied(
-                                disp_accent.r(),
-                                disp_accent.g(),
-                                disp_accent.b(),
-                                185,
-                            );
-                            let stroke = if hovered {
-                                Stroke::new(1.5_f32, hover_border)
-                            } else {
-                                Stroke::new(1.0_f32, p.outline_variant)
-                            };
-                            let bg = if hovered {
-                                if self.dark_mode {
-                                    p.surface_container
-                                } else {
-                                    Color32::from_rgb(253, 254, 255)
-                                }
-                            } else {
-                                p.surface_container_lowest
-                            };
-
-                            ui.painter().rect(
-                                rect,
-                                CornerRadius::same(12),
-                                bg,
-                                stroke,
-                                egui::StrokeKind::Inside,
-                            );
-
-                            let content_rect = rect.shrink2(Vec2::new(20.0, 18.0));
-                            let mut child_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(content_rect)
-                                    .layout(egui::Layout::top_down(egui::Align::LEFT)),
-                            );
-
-                            child_ui.horizontal(|ui| {
-                                let (icon_rect, _) = ui.allocate_exact_size(
-                                    Vec2::splat(40.0),
-                                    egui::Sense::hover(),
-                                );
-                                let tint_alpha = if self.dark_mode { 42 } else { 26 };
-                                let icon_bg = Color32::from_rgba_unmultiplied(
-                                    accent.r(),
-                                    accent.g(),
-                                    accent.b(),
-                                    tint_alpha,
-                                );
-                                ui.painter().rect_filled(
-                                    icon_rect,
-                                    CornerRadius::same(8),
-                                    icon_bg,
-                                );
-                                draw_tool_icon(ui.painter(), icon_rect, tool, disp_accent);
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        draw_badge_box(
-                                            ui,
-                                            tool.badge(),
-                                            p.surface_container,
-                                            p.on_surface_variant,
-                                            Some(p.outline_variant),
-                                            6,
-                                            22.0,
-                                            10.5,
-                                            true,
-                                        );
-                                    },
-                                );
-                            });
-
-                            child_ui.add_space(12.0);
-                            let title_color = if hovered { disp_accent } else { p.on_surface };
-                            child_ui.label(rt_bold(tool.title(), 15.5, title_color));
-                            child_ui.add_space(4.0);
-                            child_ui.label(rt_body(tool.description(), 12.2, p.on_surface_variant));
-
-                            if resp.clicked() {
-                                clicked_tool = Some(tool);
-                            }
-                            if hovered {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-
-                            if (idx + 1) % cols == 0 {
-                                ui.end_row();
-                            }
-                        }
+                if width >= 640.0 {
+                    let text_width = ui.available_width() - 228.0;
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(text_width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            intro,
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            draw_document_stack,
+                        );
                     });
-
-                if let Some(tool) = clicked_tool {
-                    self.select_tool(tool);
+                } else {
+                    intro(ui);
                 }
             });
-        });
+
+        ui.add_space(22.0);
+        ui.label(rt_bold("Alat PDF", 21.0, p.on_surface));
+        ui.add_space(4.0);
+
+        let cols = if width >= 950.0 {
+            4
+        } else if width >= 710.0 {
+            3
+        } else if width >= 480.0 {
+            2
+        } else {
+            1
+        };
+        let gap = 10.0;
+        let card_width = (width - gap * (cols - 1) as f32) / cols as f32;
+        let mut chosen = None;
+        egui::Grid::new("tools_grid")
+            .spacing(Vec2::splat(gap))
+            .show(ui, |ui| {
+                for (idx, tool) in Tool::ALL.into_iter().enumerate() {
+                    let text_width = card_width - 74.0;
+                    let title = ui.painter().layout(
+                        tool.title().into(),
+                        font_bold(15.5),
+                        p.on_surface,
+                        text_width,
+                    );
+                    let description = ui.painter().layout(
+                        tool.description().into(),
+                        FontId::proportional(13.0),
+                        p.on_surface_variant,
+                        text_width,
+                    );
+                    let height = (title.size().y + description.size().y + 30.0).max(92.0);
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(card_width, height), egui::Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tool.title())
+                    });
+                    let accent = tool.display_accent(self.dark_mode);
+                    let highlighted = response.hovered() || response.has_focus();
+                    ui.painter().rect(
+                        rect,
+                        CornerRadius::same(10),
+                        if highlighted {
+                            p.surface_container
+                        } else {
+                            p.surface_container_lowest
+                        },
+                        Stroke::new(
+                            1.0_f32,
+                            if highlighted {
+                                accent
+                            } else {
+                                p.outline_variant
+                            },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    let icon = Rect::from_min_size(rect.min + Vec2::splat(14.0), Vec2::splat(38.0));
+                    ui.painter()
+                        .rect_filled(icon, 8, accent.gamma_multiply(0.14));
+                    draw_tool_icon(ui.painter(), icon, tool, accent);
+                    let text = rect.min + Vec2::new(62.0, 13.0);
+                    let desc_pos = text + Vec2::new(0.0, title.size().y + 4.0);
+                    ui.painter().galley(text, title, p.on_surface);
+                    ui.painter()
+                        .galley(desc_pos, description, p.on_surface_variant);
+
+                    if response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        chosen = Some(tool);
+                    }
+                    if (idx + 1) % cols == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        if let Some(tool) = chosen {
+            self.select_tool(tool);
+        }
     }
 
     fn render_tool_workspace(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tool: Tool) {
         let p = self.palette();
-        let avail_w = ui.available_width().max(360.0);
-        let container_w = avail_w.min(1280.0);
-        let side_pad = ((avail_w - container_w) * 0.5 + 24.0).max(16.0);
-        let content_w = (avail_w - side_pad * 2.0).max(320.0);
+        let width = ui.available_width();
         let is_running = matches!(self.status, JobStatus::Running(_));
 
-        ui.horizontal(|ui| {
-            ui.add_space(side_pad);
-            ui.vertical(|ui| {
-                ui.set_width(content_w);
+        ui.label(rt_bold(tool.title(), 28.0, p.on_surface));
+        ui.label(rt_body(tool.description(), 14.0, p.on_surface_variant));
+        ui.add_space(10.0);
 
-                // Subtle tool description line
-                ui.label(
-                    RichText::new(tool.description())
-                        .size(13.0)
-                        .color(p.on_surface_variant),
-                );
-                ui.add_space(16.0);
-
-                // Responsive 2-column layout (~43% Left Controls / ~57% Right Live Preview, 24px gap)
-                let use_two_cols = content_w >= 860.0;
-                if use_two_cols {
-                    let gap = 24.0;
-                    let left_w = ((content_w - gap) * 0.42).clamp(360.0, 510.0);
-                    let right_w = (content_w - left_w - gap).max(380.0);
-
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(left_w);
-                            self.render_left_controls(ui, ctx, tool, is_running, left_w);
-                        });
-                        ui.add_space(gap);
-                        ui.vertical(|ui| {
-                            ui.set_width(right_w);
-                            self.render_live_preview_panel(ui, tool, is_running);
-                        });
-                    });
-                } else {
-                    self.render_left_controls(ui, ctx, tool, is_running, content_w);
-                    ui.add_space(16.0);
-                    self.render_live_preview_panel(ui, tool, is_running);
-                }
+        if width >= 810.0 {
+            ui.columns(2, |columns| {
+                self.render_left_controls(&mut columns[0], ctx, tool, is_running);
+                self.render_live_preview_panel(&mut columns[1], tool, is_running);
             });
-        });
+        } else {
+            self.render_left_controls(ui, ctx, tool, is_running);
+            ui.add_space(10.0);
+            self.render_live_preview_panel(ui, tool, is_running);
+        }
     }
 
     fn render_left_controls(
@@ -1551,16 +1263,14 @@ impl VitoPdfApp {
         ctx: &egui::Context,
         tool: Tool,
         is_running: bool,
-        col_w: f32,
     ) {
         let dark = self.dark_mode;
         let p = self.palette();
 
         // 1. Drag & Drop Upload + File List Card
         card_frame(dark, ui, |ui| {
-            ui.set_width((col_w - 40.0).max(200.0));
+            ui.label(rt_bold("File sumber", 16.0, p.on_surface));
 
-            // Dashed Dropzone (matching Stitch workspace_alat_gabung_pdf)
             let dz_bg = p.subtle_bg(dark);
             let dz_resp = egui::Frame::new()
                 .fill(dz_bg)
@@ -1586,7 +1296,7 @@ impl VitoPdfApp {
                         ui.add_space(6.0);
                         ui.label(rt_body(
                             format!(
-                                "Maks. {} / file • Drag & drop didukung",
+                                "Seret file ke jendela ini · Maks. {} per file",
                                 pdf_ops::format_bytes(MAX_FILE_SIZE_BYTES)
                             ),
                             12.0,
@@ -1602,7 +1312,12 @@ impl VitoPdfApp {
                 dz_resp.rect,
                 8.0,
                 if dz_resp.hovered() {
-                    Color32::from_rgba_unmultiplied(p.primary.r(), p.primary.g(), p.primary.b(), 160)
+                    Color32::from_rgba_unmultiplied(
+                        p.primary.r(),
+                        p.primary.g(),
+                        p.primary.b(),
+                        160,
+                    )
                 } else {
                     p.outline_variant
                 },
@@ -1611,69 +1326,24 @@ impl VitoPdfApp {
                 4.0,
             );
 
-            ui.add_space(14.0);
-
-            // Uploaded Files List Header
-            let total_bytes: u64 = self.files.iter().map(|f| f.size_bytes).sum();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("Daftar File ({})", self.files.len()))
-                        .size(12.0)
-                        .strong()
-                        .color(p.on_surface_variant),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !self.files.is_empty() {
-                        if ui
-                            .add_enabled(
-                                !is_running,
-                                egui::Button::new(
-                                    RichText::new("Bersihkan")
-                                        .size(11.5)
-                                        .color(p.primary),
-                                )
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
-                            self.files.clear();
-                            self.info_loaded = None;
-                            self.status = JobStatus::Idle;
-                        }
-                        ui.label(
-                            RichText::new("•")
-                                .size(11.5)
-                                .color(p.outline),
-                        );
+            if !self.files.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(rt_semibold(
+                        format!("{} file dipilih", self.files.len()),
+                        12.0,
+                        p.on_surface_variant,
+                    ));
+                    if ui
+                        .add_enabled(!is_running, egui::Button::new("Bersihkan").frame(false))
+                        .clicked()
+                    {
+                        self.files.clear();
+                        self.info_loaded = None;
+                        self.status = JobStatus::Idle;
                     }
-                    ui.label(
-                        RichText::new(pdf_ops::format_bytes(total_bytes))
-                            .monospace()
-                            .size(12.0)
-                            .color(p.on_surface_variant),
-                    );
                 });
-            });
 
-            ui.add_space(8.0);
-
-            if self.files.is_empty() {
-                egui::Frame::new()
-                    .fill(p.subtle_bg(dark))
-                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(12, 14))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new("Belum ada file dipilih.")
-                                    .size(12.5)
-                                    .color(p.on_surface_variant),
-                            );
-                        });
-                    });
-            } else {
                 let mut move_up: Option<usize> = None;
                 let mut move_down: Option<usize> = None;
                 let mut remove_idx: Option<usize> = None;
@@ -1694,24 +1364,21 @@ impl VitoPdfApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                let (dot_rect, _) = ui.allocate_exact_size(
-                                    Vec2::splat(10.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().circle_filled(dot_rect.center(), 4.5, dot_color);
-                                ui.add_space(4.0);
-
-                                let actions_w = if tool.is_multi_file() { 94.0 } else { 34.0 };
-                                let info_w = (ui.available_width() - actions_w).max(100.0);
+                                let (dot_rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                                ui.painter()
+                                    .circle_filled(dot_rect.center(), 4.5, dot_color);
+                                let actions_w = if tool.is_multi_file() { 100.0 } else { 36.0 };
+                                let info_w = ui.available_width() - actions_w;
                                 ui.vertical(|ui| {
                                     ui.set_width(info_w);
                                     ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.label(
-                                        RichText::new(truncate_str(&entry.file_name(), 34))
-                                            .size(12.5)
-                                            .strong()
-                                            .color(p.on_surface),
-                                    );
+                                    let name = entry.file_name();
+                                    ui.add(
+                                        egui::Label::new(rt_semibold(&name, 13.0, p.on_surface))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(name);
                                     let meta_str = match entry.page_count {
                                         Some(pc) => format!(
                                             "{} • {} hal",
@@ -1732,45 +1399,38 @@ impl VitoPdfApp {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.spacing_mut().button_padding.x = 4.0;
                                         let rm_btn = egui::Button::new(
-                                            RichText::new("×").size(13.0).color(p.on_surface_variant),
+                                            RichText::new("×")
+                                                .size(13.0)
+                                                .color(p.on_surface_variant),
                                         )
                                         .fill(p.surface_container_lowest)
                                         .stroke(Stroke::new(1.0_f32, p.outline_variant))
                                         .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::splat(26.0));
-                                        if ui.add_enabled(!is_running, rm_btn).clicked() {
+                                        if ui
+                                            .add_enabled(!is_running, rm_btn)
+                                            .on_hover_text("Keluarkan file")
+                                            .clicked()
+                                        {
                                             remove_idx = Some(idx);
                                         }
                                         if tool.is_multi_file() {
-                                            let dn_btn = egui::Button::new(
-                                                RichText::new("↓")
-                                                    .size(12.0)
-                                                    .color(p.on_surface_variant),
-                                            )
-                                            .fill(p.surface_container_lowest)
-                                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::splat(26.0));
-                                            if ui
-                                                .add_enabled(!is_running && idx + 1 < len, dn_btn)
-                                                .clicked()
-                                            {
+                                            if file_move_button(
+                                                ui,
+                                                !is_running && idx + 1 < len,
+                                                false,
+                                                &p,
+                                            ) {
                                                 move_down = Some(idx);
                                             }
-                                            let up_btn = egui::Button::new(
-                                                RichText::new("↑")
-                                                    .size(12.0)
-                                                    .color(p.on_surface_variant),
-                                            )
-                                            .fill(p.surface_container_lowest)
-                                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::splat(26.0));
-                                            if ui
-                                                .add_enabled(!is_running && idx > 0, up_btn)
-                                                .clicked()
-                                            {
+                                            if file_move_button(
+                                                ui,
+                                                !is_running && idx > 0,
+                                                true,
+                                                &p,
+                                            ) {
                                                 move_up = Some(idx);
                                             }
                                         }
@@ -1796,12 +1456,12 @@ impl VitoPdfApp {
             }
         });
 
-        ui.add_space(16.0);
+        if !matches!(tool, Tool::Merge | Tool::Compress) {
+            ui.add_space(8.0);
+            self.render_tool_options(ui, tool, is_running);
+        }
 
-        // 2. Tool Options Card
-        self.render_tool_options(ui, tool, is_running);
-
-        ui.add_space(16.0);
+        ui.add_space(8.0);
 
         // 3. Full-width Primary Red CTA Button
         let action_text = match tool {
@@ -1819,24 +1479,33 @@ impl VitoPdfApp {
             Tool::InfoMetadata => "Simpan Metadata Baru",
         };
 
-        let can_run = !is_running && !self.files.is_empty();
-        if primary_cta_button(ui, action_text, col_w, can_run, &p) {
-            self.execute_active_tool(ctx.clone());
+        let required_files = if tool == Tool::Merge { 2 } else { 1 };
+        let can_run = !is_running && self.files.len() >= required_files;
+        if tool == Tool::Merge && self.files.len() < required_files {
+            ui.label(rt_body(
+                "Pilih minimal dua PDF untuk digabungkan.",
+                12.0,
+                p.on_surface_variant,
+            ));
         }
-
-        if tool == Tool::ReorderPages {
-            ui.add_space(8.0);
-            if secondary_full_button(
-                ui,
-                "Balik Semua Halaman (Reverse)",
-                col_w,
-                can_run,
-                dark,
-                &p,
-            ) {
-                self.execute_reverse_pages(ctx.clone());
+        ui.vertical_centered(|ui| {
+            let action = egui::Button::new(rt_bold(action_text, 14.0, p.on_primary_btn))
+                .fill(p.primary_btn)
+                .min_size(Vec2::new(ui.available_width(), 42.0))
+                .wrap();
+            if ui.add_enabled(can_run, action).clicked() {
+                self.execute_active_tool(ctx.clone());
             }
-        }
+
+            if tool == Tool::ReorderPages {
+                let reverse = egui::Button::new("Balik Semua Halaman")
+                    .min_size(Vec2::new(ui.available_width(), 36.0))
+                    .wrap();
+                if ui.add_enabled(can_run, reverse).clicked() {
+                    self.execute_reverse_pages(ctx.clone());
+                }
+            }
+        });
 
         ui.add_space(14.0);
 
@@ -1844,74 +1513,40 @@ impl VitoPdfApp {
         self.render_status_banner(ui);
     }
 
-    /// Live Interactive Preview Panel for EVERY tool before execution.
     fn render_live_preview_panel(&mut self, ui: &mut egui::Ui, tool: Tool, is_running: bool) {
         let dark = self.dark_mode;
         let p = self.palette();
         card_frame(dark, ui, |ui| {
-            // Preview Header
-            let total_pages: usize = self.files.iter().map(|f| f.pages.len()).sum();
             let total_bytes: u64 = self.files.iter().map(|f| f.size_bytes).sum();
-
-            ui.horizontal(|ui| {
-                let (icon_r, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-                draw_feature_icon(ui.painter(), icon_r, FeatureIcon::Eye, ACCENT_BLUE);
-                ui.label(rt_bold(
-                    "Pratinjau Langsung (Sebelum Disimpan)",
-                    17.0,
-                    p.on_surface,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !self.files.is_empty() {
-                        let summary = if tool.accepts_images() {
-                            format!("{} gambar", self.files.len())
-                        } else {
-                            format!("{} file • {} halaman total", self.files.len(), total_pages)
-                        };
-                        ui.label(
-                            RichText::new(summary)
-                                .monospace()
-                                .size(12.0)
-                                .color(p.on_surface_variant),
-                        );
-                    }
-                });
-            });
-
-            if !self.files.is_empty() {
-                ui.add_space(10.0);
-                render_size_limit_bar(ui, total_bytes, &p);
-            }
-
-            ui.add_space(12.0);
-            let (div_r, _) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), 1.0),
-                egui::Sense::hover(),
-            );
-            ui.painter().rect_filled(div_r, 0.0, p.outline_variant);
-            ui.add_space(14.0);
+            ui.label(rt_bold("Pratinjau", 16.0, p.on_surface));
 
             if self.files.is_empty() {
-                ui.add_space(40.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("Pilih atau seret file di sebelah kiri")
-                            .size(15.0)
-                            .strong()
-                            .color(p.on_surface_variant),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(
-                            "Pratinjau halaman, urutan, pemisahan, rotasi, atau watermark akan muncul langsung di sini sebelum disimpan.",
-                        )
-                        .size(12.5)
-                        .color(p.on_surface_variant),
-                    );
-                });
-                ui.add_space(44.0);
+                ui.add_space(12.0);
+                ui.label(rt_body(
+                    "Tambahkan file untuk melihat susunan halaman atau perubahan yang akan diterapkan.",
+                    13.0,
+                    p.on_surface_variant,
+                ));
+                ui.add_space(12.0);
                 return;
             }
+
+            ui.label(rt_body(
+                format!("Total ukuran sumber {}", pdf_ops::format_bytes(total_bytes)),
+                12.0,
+                p.on_surface_variant,
+            ));
+            if !matches!(
+                tool,
+                Tool::ImagesToPdf | Tool::PageNumbers | Tool::Watermark | Tool::Unlock
+            ) {
+                ui.label(rt_body(
+                    "Kartu halaman menampilkan cuplikan teks dan simulasi perubahan.",
+                    12.0,
+                    p.on_surface_variant,
+                ));
+            }
+            ui.separator();
 
             match tool {
                 Tool::Merge => self.preview_merge(ui),
@@ -1932,14 +1567,12 @@ impl VitoPdfApp {
 
     fn preview_merge(&self, ui: &mut egui::Ui) {
         let total_pages: usize = self.files.iter().map(|f| f.pages.len()).sum();
-        let est_bytes: u64 = self.files.iter().map(|f| f.size_bytes).sum();
 
         ui.label(
             RichText::new(format!(
-                "Urutan hasil gabungan: {} file • {} halaman • Estimasi ukuran {}",
+                "Urutan gabungan · {} file · {} halaman",
                 self.files.len(),
-                total_pages,
-                pdf_ops::format_bytes(est_bytes)
+                total_pages
             ))
             .size(12.5)
             .strong(),
@@ -2042,7 +1675,7 @@ impl VitoPdfApp {
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 pill_badge(
                                     ui,
                                     &format!("File Output {}", g_idx + 1),
@@ -2089,9 +1722,12 @@ impl VitoPdfApp {
                 }
                 if groups.len() > 12 {
                     ui.label(
-                        RichText::new(format!("... dan {} file pecahan lainnya.", groups.len() - 12))
-                            .size(12.0)
-                            .weak(),
+                        RichText::new(format!(
+                            "... dan {} file pecahan lainnya.",
+                            groups.len() - 12
+                        ))
+                        .size(12.0)
+                        .weak(),
                     );
                 }
             }
@@ -2225,7 +1861,7 @@ impl VitoPdfApp {
             return;
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Reset 1-N").clicked() {
                 self.reorder_spec = format!("1-{total}");
             }
@@ -2241,12 +1877,9 @@ impl VitoPdfApp {
             }
             Ok(order) => {
                 ui.label(
-                    RichText::new(format!(
-                        "Pratinjau urutan akhir ({} halaman):",
-                        order.len()
-                    ))
-                    .size(12.5)
-                    .strong(),
+                    RichText::new(format!("Pratinjau urutan akhir ({} halaman):", order.len()))
+                        .size(12.5)
+                        .strong(),
                 );
                 ui.add_space(8.0);
 
@@ -2425,15 +2058,18 @@ impl VitoPdfApp {
 
                     let m_px = (self.page_num_opts.margin * 0.35).clamp(6.0, 26.0);
                     let (pos, align) = match self.page_num_opts.position {
-                        Position::TopLeft => {
-                            (Pos2::new(rect.left() + m_px, rect.top() + m_px), egui::Align2::LEFT_TOP)
-                        }
-                        Position::TopCenter => {
-                            (Pos2::new(rect.center().x, rect.top() + m_px), egui::Align2::CENTER_TOP)
-                        }
-                        Position::TopRight => {
-                            (Pos2::new(rect.right() - m_px, rect.top() + m_px), egui::Align2::RIGHT_TOP)
-                        }
+                        Position::TopLeft => (
+                            Pos2::new(rect.left() + m_px, rect.top() + m_px),
+                            egui::Align2::LEFT_TOP,
+                        ),
+                        Position::TopCenter => (
+                            Pos2::new(rect.center().x, rect.top() + m_px),
+                            egui::Align2::CENTER_TOP,
+                        ),
+                        Position::TopRight => (
+                            Pos2::new(rect.right() - m_px, rect.top() + m_px),
+                            egui::Align2::RIGHT_TOP,
+                        ),
                         Position::BottomLeft => (
                             Pos2::new(rect.left() + m_px, rect.bottom() - m_px),
                             egui::Align2::LEFT_BOTTOM,
@@ -2732,17 +2368,7 @@ impl VitoPdfApp {
         let dark = self.dark_mode;
         let p = self.palette();
         match tool {
-            Tool::Merge => {
-                card_frame(dark, ui, |ui| {
-                    ui.label(rt_bold("Opsi Penggabungan", 15.0, p.on_surface));
-                    ui.add_space(4.0);
-                    ui.label(rt_body(
-                        "Gunakan tombol ↑ / ↓ di atas untuk mengatur urutan file. Pratinjau di sebelah kanan langsung diperbarui.",
-                        12.5,
-                        p.on_surface_variant,
-                    ));
-                });
-            }
+            Tool::Merge | Tool::Compress => {}
             Tool::Split => {
                 card_frame(dark, ui, |ui| {
                     ui.label(rt_bold("Mode Pemisahan", 15.0, p.on_surface));
@@ -2768,10 +2394,11 @@ impl VitoPdfApp {
                         ui.add_space(8.0);
                         match self.split_choice {
                             SplitModeChoice::ByRanges => {
-                                ui.horizontal(|ui| {
-                                    ui.label("Rentang:");
-                                    ui.text_edit_singleline(&mut self.split_ranges);
-                                });
+                                ui.label("Rentang");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.split_ranges)
+                                        .desired_width(f32::INFINITY),
+                                );
                                 ui.add_space(4.0);
                                 ui.label(rt_body(
                                     "Contoh: 1-2, 3-5, 6-end",
@@ -2780,7 +2407,7 @@ impl VitoPdfApp {
                                 ));
                             }
                             SplitModeChoice::EveryN => {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("Halaman per file:");
                                     ui.add(
                                         egui::DragValue::new(&mut self.split_every_n)
@@ -2804,10 +2431,11 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Halaman yang Akan Dihapus", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Nomor:");
-                            ui.text_edit_singleline(&mut self.remove_spec);
-                        });
+                        ui.label("Nomor");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.remove_spec)
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.add_space(4.0);
                         ui.label(rt_body(
                             "Ketik (contoh: 2, 4-5) atau klik kartu halaman di pratinjau.",
@@ -2822,10 +2450,11 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Halaman yang Akan Diekstrak", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Nomor:");
-                            ui.text_edit_singleline(&mut self.extract_spec);
-                        });
+                        ui.label("Nomor");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.extract_spec)
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.add_space(4.0);
                         ui.label(rt_body(
                             "Ketik (contoh: 1-3, 5) atau klik kartu halaman di pratinjau.",
@@ -2840,10 +2469,11 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Urutan Halaman Baru", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Urutan:");
-                            ui.text_edit_singleline(&mut self.reorder_spec);
-                        });
+                        ui.label("Urutan");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.reorder_spec)
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.add_space(4.0);
                         ui.label(rt_body(
                             "Contoh: 3, 1, 2, 4-end (duplikasi seperti 1, 1, 2 juga bisa).",
@@ -2865,22 +2495,12 @@ impl VitoPdfApp {
                             ui.radio_value(&mut self.rotate_angle, 270, "270° (90° Kiri)");
                         });
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label("Halaman (kosong = semua):");
-                            ui.text_edit_singleline(&mut self.rotate_pages);
-                        });
+                        ui.label("Halaman (kosong = semua)");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.rotate_pages)
+                                .desired_width(f32::INFINITY),
+                        );
                     });
-                });
-            }
-            Tool::Compress => {
-                card_frame(dark, ui, |ui| {
-                    ui.label(rt_bold("Kompresi PDF Lossless", 15.0, p.on_surface));
-                    ui.add_space(4.0);
-                    ui.label(rt_body(
-                        "Mengompres stream (FlateDecode) dan membersihkan objek tak terpakai tanpa mengurangi ketajaman teks.",
-                        12.5,
-                        p.on_surface_variant,
-                    ));
                 });
             }
             Tool::PageNumbers => {
@@ -2888,12 +2508,16 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Pengaturan Nomor Halaman", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
+                        let field_width = ui.available_width() - 110.0;
+                        ui.spacing_mut().slider_width = (field_width - 52.0).min(145.0);
                         egui::Grid::new("pagenum_grid")
                             .num_columns(2)
                             .spacing(Vec2::new(12.0, 6.0))
                             .show(ui, |ui| {
                                 ui.label("Posisi:");
                                 egui::ComboBox::from_id_salt("pn_pos")
+                                    .width(field_width.min(162.0))
+                                    .truncate()
                                     .selected_text(self.page_num_opts.position.label())
                                     .show_ui(ui, |ui| {
                                         for pos in Position::ALL {
@@ -2908,6 +2532,8 @@ impl VitoPdfApp {
 
                                 ui.label("Format:");
                                 egui::ComboBox::from_id_salt("pn_fmt")
+                                    .width(field_width.min(162.0))
+                                    .truncate()
                                     .selected_text(self.page_num_opts.format.label())
                                     .show_ui(ui, |ui| {
                                         for fmt in PageNumberFormat::ALL {
@@ -2921,15 +2547,17 @@ impl VitoPdfApp {
                                 ui.end_row();
 
                                 ui.label("Ukuran Font:");
-                                ui.add(
-                                    egui::Slider::new(&mut self.page_num_opts.font_size, 7.0..=36.0),
-                                );
+                                ui.add(egui::Slider::new(
+                                    &mut self.page_num_opts.font_size,
+                                    7.0..=36.0,
+                                ));
                                 ui.end_row();
 
                                 ui.label("Margin Tepi:");
-                                ui.add(
-                                    egui::Slider::new(&mut self.page_num_opts.margin, 8.0..=72.0),
-                                );
+                                ui.add(egui::Slider::new(
+                                    &mut self.page_num_opts.margin,
+                                    8.0..=72.0,
+                                ));
                                 ui.end_row();
 
                                 ui.label("Nomor Awal:");
@@ -2954,16 +2582,23 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Pengaturan Watermark", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
+                        let field_width = ui.available_width() - 110.0;
+                        ui.spacing_mut().slider_width = (field_width - 52.0).min(145.0);
                         egui::Grid::new("wm_grid")
                             .num_columns(2)
                             .spacing(Vec2::new(12.0, 6.0))
                             .show(ui, |ui| {
                                 ui.label("Teks:");
-                                ui.text_edit_singleline(&mut self.watermark_opts.text);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.watermark_opts.text)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
 
                                 ui.label("Posisi:");
                                 egui::ComboBox::from_id_salt("wm_place")
+                                    .width(field_width.min(162.0))
+                                    .truncate()
                                     .selected_text(self.watermark_opts.placement.label())
                                     .show_ui(ui, |ui| {
                                         for p in WatermarkPlacement::ALL {
@@ -2977,30 +2612,27 @@ impl VitoPdfApp {
                                 ui.end_row();
 
                                 ui.label("Ukuran Font:");
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut self.watermark_opts.font_size,
-                                        12.0..=120.0,
-                                    ),
-                                );
+                                ui.add(egui::Slider::new(
+                                    &mut self.watermark_opts.font_size,
+                                    12.0..=120.0,
+                                ));
                                 ui.end_row();
 
-                                ui.label("Opacity:");
-                                ui.add(
-                                    egui::Slider::new(&mut self.watermark_opts.opacity, 0.05..=1.0),
-                                );
+                                ui.label("Opasitas:");
+                                ui.add(egui::Slider::new(
+                                    &mut self.watermark_opts.opacity,
+                                    0.05..=1.0,
+                                ));
                                 ui.end_row();
 
                                 if self.watermark_opts.placement
                                     == WatermarkPlacement::CenterDiagonal
                                 {
                                     ui.label("Sudut (°):");
-                                    ui.add(
-                                        egui::Slider::new(
-                                            &mut self.watermark_opts.angle_deg,
-                                            -90.0..=90.0,
-                                        ),
-                                    );
+                                    ui.add(egui::Slider::new(
+                                        &mut self.watermark_opts.angle_deg,
+                                        -90.0..=90.0,
+                                    ));
                                     ui.end_row();
                                 }
 
@@ -3016,12 +2648,16 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Pengaturan Halaman PDF", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
+                        let field_width = ui.available_width() - 110.0;
+                        ui.spacing_mut().slider_width = (field_width - 52.0).min(145.0);
                         egui::Grid::new("img_grid")
                             .num_columns(2)
                             .spacing(Vec2::new(12.0, 6.0))
                             .show(ui, |ui| {
                                 ui.label("Ukuran:");
                                 egui::ComboBox::from_id_salt("img_size")
+                                    .width(field_width.min(162.0))
+                                    .truncate()
                                     .selected_text(self.image_page_size.label())
                                     .show_ui(ui, |ui| {
                                         for s in ImagePageSize::ALL {
@@ -3048,13 +2684,12 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Buka Proteksi Password", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Password:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.unlock_password)
-                                    .password(true),
-                            );
-                        });
+                        ui.label("Kata sandi");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.unlock_password)
+                                .password(true)
+                                .desired_width(f32::INFINITY),
+                        );
                     });
                 });
             }
@@ -3089,24 +2724,40 @@ impl VitoPdfApp {
                     ui.label(rt_bold("Edit Metadata", 15.0, p.on_surface));
                     ui.add_space(8.0);
                     ui.add_enabled_ui(!is_running, |ui| {
+                        let field_width = ui.available_width() - 110.0;
                         egui::Grid::new("meta_edit_grid")
                             .num_columns(2)
                             .spacing(Vec2::new(12.0, 6.0))
                             .show(ui, |ui| {
                                 ui.label("Judul:");
-                                ui.text_edit_singleline(&mut self.meta_edit.title);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.meta_edit.title)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
                                 ui.label("Penulis:");
-                                ui.text_edit_singleline(&mut self.meta_edit.author);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.meta_edit.author)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
                                 ui.label("Subjek:");
-                                ui.text_edit_singleline(&mut self.meta_edit.subject);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.meta_edit.subject)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
                                 ui.label("Kata Kunci:");
-                                ui.text_edit_singleline(&mut self.meta_edit.keywords);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.meta_edit.keywords)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
                                 ui.label("Pembuat:");
-                                ui.text_edit_singleline(&mut self.meta_edit.creator);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.meta_edit.creator)
+                                        .desired_width(field_width),
+                                );
                                 ui.end_row();
                             });
                     });
@@ -3118,519 +2769,160 @@ impl VitoPdfApp {
     fn render_output_folder_view(&mut self, ui: &mut egui::Ui) {
         let p = self.palette();
         let dark = self.dark_mode;
-        let avail_w = ui.available_width().max(340.0);
-        let container_w = avail_w.min(1280.0);
-        let side_pad = ((avail_w - container_w) * 0.5 + 24.0).max(16.0);
-        let max_w = (avail_w - side_pad * 2.0).max(300.0);
+        let count = self.output_files.len();
+        let total_bytes = self.output_files.iter().map(|file| file.size_bytes).sum();
 
-        ui.horizontal(|ui| {
-            ui.add_space(side_pad);
-            ui.vertical(|ui| {
-                ui.set_width(max_w);
+        ui.label(rt_bold("Folder hasil", 28.0, p.on_surface));
+        ui.label(rt_body(
+            format!(
+                "{count} PDF · {} · vitopdf_output/",
+                pdf_ops::format_bytes(total_bytes)
+            ),
+            13.0,
+            p.on_surface_variant,
+        ));
+        ui.add_space(6.0);
 
-                let total_bytes: u64 = self.output_files.iter().map(|f| f.size_bytes).sum();
-                let count = self.output_files.len();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Buka folder").clicked() {
+                open_in_os(&self.output_dir);
+            }
+            if ui.button("Muat ulang").clicked() {
+                self.refresh_output_files();
+                self.output_folder_msg = None;
+                self.confirm_clear_all = false;
+            }
+            if ui
+                .add_enabled(
+                    count > 0 && !self.confirm_clear_all,
+                    egui::Button::new("Hapus semua"),
+                )
+                .clicked()
+            {
+                self.confirm_clear_all = true;
+            }
+        });
 
-                card_frame(dark, ui, |ui| {
-                    ui.set_width((max_w - 40.0).max(200.0));
-                    let render_metrics = |ui: &mut egui::Ui| {
-                        ui.horizontal(|ui| {
-                            let (m1_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-                            ui.painter().rect_filled(
-                                m1_rect,
-                                CornerRadius::same(8),
-                                p.primary_container,
-                            );
-                            draw_doc_icon(ui.painter(), m1_rect, p.on_primary_container);
-                            ui.add_space(4.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(rt_semibold(
-                                    "Total File Tersimpan",
-                                    11.5,
-                                    p.on_surface_variant,
-                                ));
-                                ui.label(rt_bold(format!("{count} File PDF"), 18.5, p.on_surface));
-                            });
-
-                            ui.add_space(12.0);
-                            vertical_divider(ui, 34.0, p.outline_variant);
-                            ui.add_space(12.0);
-
-                            let (m2_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-                            ui.painter().rect_filled(
-                                m2_rect,
-                                CornerRadius::same(8),
-                                p.secondary_container,
-                            );
-                            draw_drive_icon(ui.painter(), m2_rect, p.on_secondary_container);
-                            ui.add_space(4.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(rt_semibold(
-                                    "Total Penyimpanan",
-                                    11.5,
-                                    p.on_surface_variant,
-                                ));
-                                ui.label(rt_bold(
-                                    pdf_ops::format_bytes(total_bytes),
-                                    18.5,
-                                    p.on_surface,
-                                ));
-                            });
-                        });
-                    };
-
-                    let mut do_refresh = false;
-                    let mut do_explorer = false;
-                    let mut do_confirm_open = false;
-                    let mut do_confirm_cancel = false;
-                    let mut do_clear_all = false;
-
-                    let mut render_actions = |ui: &mut egui::Ui| {
-                        let ref_btn = egui::Button::new(rt_semibold("Refresh", 12.2, p.on_surface))
-                            .fill(p.subtle_bg(dark))
-                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                            .corner_radius(CornerRadius::same(8))
-                            .min_size(Vec2::new(0.0, 34.0));
-                        if ui.add(ref_btn).clicked() {
-                            do_refresh = true;
+        if self.confirm_clear_all {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(p.error_container)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(rt_semibold(
+                        "Hapus permanen semua PDF di folder hasil?",
+                        13.5,
+                        p.on_error_container,
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Batal").clicked() {
+                            self.confirm_clear_all = false;
                         }
-
-                        let exp_btn = egui::Button::new(rt_semibold(
-                            "Buka di Explorer",
-                            12.2,
-                            p.on_surface,
-                        ))
-                        .fill(p.subtle_bg(dark))
-                        .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                        .corner_radius(CornerRadius::same(8))
-                        .min_size(Vec2::new(0.0, 34.0));
-                        if ui.add(exp_btn).clicked() {
-                            do_explorer = true;
-                        }
-
-                        if self.confirm_clear_all {
-                            let yes_btn = egui::Button::new(rt_semibold(
-                                "Ya, Hapus Semua",
-                                12.2,
-                                p.on_primary_btn,
-                            ))
-                            .fill(p.primary_btn)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(8))
-                            .min_size(Vec2::new(0.0, 34.0));
-                            if ui.add(yes_btn).clicked() {
-                                do_clear_all = true;
-                            }
-
-                            let cancel_btn =
-                                egui::Button::new(rt_semibold("Batal", 12.2, p.on_surface))
-                                    .fill(p.surface_container)
-                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(0.0, 34.0));
-                            if ui.add(cancel_btn).clicked() {
-                                do_confirm_cancel = true;
-                            }
-                        } else {
-                            let clear_btn = egui::Button::new(rt_semibold(
-                                "Hapus Semua File",
-                                12.2,
-                                p.on_primary_btn,
-                            ))
-                            .fill(if count > 0 {
-                                p.primary_btn
-                            } else {
-                                Color32::from_rgba_unmultiplied(
-                                    p.primary_btn.r(),
-                                    p.primary_btn.g(),
-                                    p.primary_btn.b(),
-                                    110,
-                                )
-                            })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(8))
-                            .min_size(Vec2::new(0.0, 34.0));
-                            if ui.add_enabled(count > 0, clear_btn).clicked() {
-                                do_confirm_open = true;
-                            }
-                        }
-                    };
-
-                    if max_w >= 820.0 {
-                        ui.horizontal(|ui| {
-                            render_metrics(ui);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if self.confirm_clear_all {
-                                    let cancel_btn = egui::Button::new(rt_semibold(
-                                        "Batal",
-                                        12.2,
-                                        p.on_surface,
-                                    ))
-                                    .fill(p.surface_container)
-                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(0.0, 34.0));
-                                    if ui.add(cancel_btn).clicked() {
-                                        do_confirm_cancel = true;
-                                    }
-
-                                    let yes_btn = egui::Button::new(rt_semibold(
-                                        "Ya, Hapus Semua",
-                                        12.2,
-                                        p.on_primary_btn,
-                                    ))
-                                    .fill(p.primary_btn)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(0.0, 34.0));
-                                    if ui.add(yes_btn).clicked() {
-                                        do_clear_all = true;
-                                    }
-                                } else {
-                                    let clear_btn = egui::Button::new(rt_semibold(
-                                        "Hapus Semua File",
-                                        12.2,
-                                        p.on_primary_btn,
-                                    ))
-                                    .fill(if count > 0 {
-                                        p.primary_btn
-                                    } else {
-                                        Color32::from_rgba_unmultiplied(
-                                            p.primary_btn.r(),
-                                            p.primary_btn.g(),
-                                            p.primary_btn.b(),
-                                            110,
-                                        )
-                                    })
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(0.0, 34.0));
-                                    if ui.add_enabled(count > 0, clear_btn).clicked() {
-                                        do_confirm_open = true;
-                                    }
-                                }
-
-                                let exp_btn = egui::Button::new(rt_semibold(
-                                    "Buka di Explorer",
-                                    12.2,
-                                    p.on_surface,
+                        if ui
+                            .add(
+                                egui::Button::new(rt_semibold(
+                                    "Ya, hapus semua",
+                                    13.0,
+                                    p.on_primary_btn,
                                 ))
-                                .fill(p.subtle_bg(dark))
-                                .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                .corner_radius(CornerRadius::same(8))
-                                .min_size(Vec2::new(0.0, 34.0));
-                                if ui.add(exp_btn).clicked() {
-                                    do_explorer = true;
-                                }
-
-                                let ref_btn =
-                                    egui::Button::new(rt_semibold("Refresh", 12.2, p.on_surface))
-                                        .fill(p.subtle_bg(dark))
-                                        .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                        .corner_radius(CornerRadius::same(8))
-                                        .min_size(Vec2::new(0.0, 34.0));
-                                if ui.add(ref_btn).clicked() {
-                                    do_refresh = true;
-                                }
-                            });
-                        });
-                    } else {
-                        render_metrics(ui);
-                        ui.add_space(12.0);
-                        ui.horizontal_wrapped(|ui| {
-                            render_actions(ui);
-                        });
-                    }
-
-                    if do_refresh {
-                        self.refresh_output_files();
-                        self.output_folder_msg = None;
-                        self.confirm_clear_all = false;
-                    }
-                    if do_explorer {
-                        open_in_os(&self.output_dir);
-                    }
-                    if do_confirm_open {
-                        self.confirm_clear_all = true;
-                    }
-                    if do_confirm_cancel {
-                        self.confirm_clear_all = false;
-                    }
-                    if do_clear_all {
-                        match pdf_ops::clear_output_dir(&self.output_dir) {
-                            Ok(n) => {
-                                self.output_folder_msg =
-                                    Some(format!("Berhasil menghapus {n} file."));
-                                self.refresh_output_files();
-                            }
-                            Err(e) => {
-                                self.output_folder_msg = Some(e);
-                            }
-                        }
-                        self.confirm_clear_all = false;
-                    }
-
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new(format!("Lokasi aman: {}", self.output_dir.display()))
-                            .monospace()
-                            .size(11.5)
-                            .color(p.on_surface_variant),
-                    );
-
-                    if let Some(msg) = &self.output_folder_msg {
-                        ui.add_space(8.0);
-                        egui::Frame::new()
-                            .fill(p.secondary_container)
-                            .stroke(Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(38, 150, 86, 65),
-                            ))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(12, 8))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(msg)
-                                        .size(12.5)
-                                        .strong()
-                                        .color(p.on_secondary_container),
-                                );
-                            });
-                    }
-                });
-
-                ui.add_space(20.0);
-
-                // 2. Saved PDF Files Table Card (matching Stitch table-standard)
-                egui::Frame::new()
-                    .fill(p.surface_container_lowest)
-                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(egui::Margin::ZERO)
-                    .show(ui, |ui| {
-                        ui.set_width(max_w);
-
-                        let inner_tbl_w = (max_w - 40.0).max(240.0);
-                        let col_num_w = 40.0;
-                        let col_size_w = 110.0;
-                        let col_act_w = 156.0;
-                        let col_name_w =
-                            (inner_tbl_w - col_num_w - col_size_w - col_act_w - 24.0).max(160.0);
-
-                        egui::Frame::new()
-                            .fill(p.subtle_bg(dark))
-                            .corner_radius(CornerRadius {
-                                nw: 12,
-                                ne: 12,
-                                sw: 0,
-                                se: 0,
-                            })
-                            .inner_margin(egui::Margin::symmetric(20, 12))
-                            .show(ui, |ui| {
-                                ui.set_width(inner_tbl_w);
-                                ui.horizontal(|ui| {
-                                    ui.allocate_ui_with_layout(
-                                        Vec2::new(col_num_w, 18.0),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.set_width(col_num_w);
-                                            ui.label(rt_semibold("#", 12.0, p.on_surface_variant));
-                                        },
-                                    );
-                                    ui.allocate_ui_with_layout(
-                                        Vec2::new(col_name_w, 18.0),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.set_width(col_name_w);
-                                            ui.label(rt_semibold(
-                                                "Nama File PDF (Terbaru di Atas)",
-                                                12.0,
-                                                p.on_surface_variant,
-                                            ));
-                                        },
-                                    );
-                                    ui.allocate_ui_with_layout(
-                                        Vec2::new(col_size_w, 18.0),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.set_width(col_size_w);
-                                            ui.label(rt_semibold(
-                                                "Ukuran",
-                                                12.0,
-                                                p.on_surface_variant,
-                                            ));
-                                        },
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(rt_semibold(
-                                                "Aksi",
-                                                12.0,
-                                                p.on_surface_variant,
-                                            ));
-                                        },
-                                    );
+                                .fill(p.primary_btn),
+                            )
+                            .clicked()
+                        {
+                            self.output_folder_msg =
+                                Some(match pdf_ops::clear_output_dir(&self.output_dir) {
+                                    Ok(n) => format!("{n} file dihapus."),
+                                    Err(error) => error,
                                 });
-                            });
-
-                        let (hdr_div, _) = ui.allocate_exact_size(
-                            Vec2::new(max_w, 1.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect_filled(hdr_div, 0.0, p.outline_variant);
-
-                        if self.output_files.is_empty() {
-                            egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(20, 36))
-                                .show(ui, |ui| {
-                                    ui.set_width(inner_tbl_w);
-                                    ui.vertical_centered(|ui| {
-                                        ui.label(rt_body(
-                                            "Folder output masih kosong. Semua hasil PDF yang Anda proses akan otomatis disimpan di sini.",
-                                            13.0,
-                                            p.on_surface_variant,
-                                        ));
-                                    });
-                                });
-                        } else {
-                            let mut to_delete: Option<PathBuf> = None;
-                            let mut to_open: Option<PathBuf> = None;
-                            let len = self.output_files.len();
-
-                            for (idx, item) in self.output_files.iter().enumerate() {
-                                egui::Frame::new()
-                                    .inner_margin(egui::Margin::symmetric(20, 14))
-                                    .show(ui, |ui| {
-                                        ui.set_width(inner_tbl_w);
-                                        ui.horizontal(|ui| {
-                                            ui.allocate_ui_with_layout(
-                                                Vec2::new(col_num_w, 38.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(rt_mono_bold(
-                                                        format!("{}", idx + 1),
-                                                        12.5,
-                                                        p.on_surface_variant,
-                                                    ));
-                                                },
-                                            );
-
-                                            ui.allocate_ui_with_layout(
-                                                Vec2::new(col_name_w, 38.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
-                                                |ui| {
-                                                    ui.set_width(col_name_w);
-                                                    let (ic_r, _) = ui.allocate_exact_size(
-                                                        Vec2::splat(32.0),
-                                                        egui::Sense::hover(),
-                                                    );
-                                                    ui.painter().rect_filled(
-                                                        ic_r,
-                                                        CornerRadius::same(6),
-                                                        p.primary_container,
-                                                    );
-                                                    ui.painter().text(
-                                                        ic_r.center(),
-                                                        egui::Align2::CENTER_CENTER,
-                                                        "PDF",
-                                                        font_mono_bold(9.5),
-                                                        p.on_primary_container,
-                                                    );
-                                                    ui.add_space(6.0);
-                                                    ui.vertical(|ui| {
-                                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                                        ui.label(rt_semibold(
-                                                            truncate_str(&item.name, 54),
-                                                            13.5,
-                                                            p.on_surface,
-                                                        ));
-                                                        ui.label(rt_body(
-                                                            format_relative_time(item.modified),
-                                                            11.5,
-                                                            p.on_surface_variant,
-                                                        ));
-                                                    });
-                                                },
-                                            );
-
-                                            ui.allocate_ui_with_layout(
-                                                Vec2::new(col_size_w, 38.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(rt_mono_bold(
-                                                        pdf_ops::format_bytes(item.size_bytes),
-                                                        12.0,
-                                                        p.on_surface_variant,
-                                                    ));
-                                                },
-                                            );
-
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    let del_btn = egui::Button::new(rt_semibold(
-                                                        "Hapus",
-                                                        12.0,
-                                                        p.on_error_container,
-                                                    ))
-                                                    .fill(p.error_container)
-                                                    .stroke(Stroke::NONE)
-                                                    .corner_radius(CornerRadius::same(8))
-                                                    .min_size(Vec2::new(66.0, 32.0));
-                                                    if ui.add(del_btn).clicked() {
-                                                        to_delete = Some(item.path.clone());
-                                                    }
-
-                                                    let open_btn = egui::Button::new(rt_semibold(
-                                                        "Buka",
-                                                        12.0,
-                                                        p.on_surface,
-                                                    ))
-                                                    .fill(p.subtle_bg(dark))
-                                                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                                                    .corner_radius(CornerRadius::same(8))
-                                                    .min_size(Vec2::new(64.0, 32.0));
-                                                    if ui.add(open_btn).clicked() {
-                                                        to_open = Some(item.path.clone());
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    });
-
-                                if idx + 1 < len {
-                                    let (row_div, _) = ui.allocate_exact_size(
-                                        Vec2::new(max_w, 1.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().rect_filled(row_div, 0.0, p.outline_variant);
-                                }
-                            }
-
-                            if let Some(path) = to_open {
-                                open_in_os(&path);
-                            }
-                            if let Some(path) = to_delete {
-                                match pdf_ops::delete_output_file_in_dir(&self.output_dir, &path) {
-                                    Ok(()) => {
-                                        self.output_folder_msg = Some(
-                                            "File berhasil dihapus dengan aman.".to_string(),
-                                        );
-                                        self.refresh_output_files();
-                                    }
-                                    Err(e) => {
-                                        self.output_folder_msg = Some(e);
-                                    }
-                                }
-                            }
+                            self.refresh_output_files();
+                            self.confirm_clear_all = false;
                         }
                     });
-            });
+                });
+        }
+        if let Some(message) = &self.output_folder_msg {
+            ui.label(rt_body(message, 13.0, p.on_surface));
+        }
+        ui.add_space(8.0);
+
+        card_frame(dark, ui, |ui| {
+            if self.output_files.is_empty() {
+                ui.label(rt_bold("Belum ada file hasil", 16.0, p.on_surface));
+                ui.label(rt_body(
+                    "PDF yang sudah diproses akan muncul di sini.",
+                    13.0,
+                    p.on_surface_variant,
+                ));
+                return;
+            }
+
+            let mut delete = None;
+            for (index, file) in self.output_files.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+
+                let actions = |ui: &mut egui::Ui, delete: &mut Option<PathBuf>| {
+                    if ui.button("Buka").clicked() {
+                        open_in_os(&file.path);
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(rt_semibold("Hapus", 13.0, p.on_error_container))
+                                .fill(p.error_container),
+                        )
+                        .clicked()
+                    {
+                        *delete = Some(file.path.clone());
+                    }
+                };
+                let details = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add(
+                        egui::Label::new(rt_semibold(&file.name, 14.0, p.on_surface)).truncate(),
+                    )
+                    .on_hover_text(&file.name);
+                    ui.label(rt_body(
+                        format!(
+                            "{} · {}",
+                            pdf_ops::format_bytes(file.size_bytes),
+                            format_relative_time(file.modified)
+                        ),
+                        12.0,
+                        p.on_surface_variant,
+                    ));
+                };
+
+                if ui.available_width() >= 500.0 {
+                    ui.horizontal(|ui| {
+                        let details_w = ui.available_width() - 144.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(details_w);
+                            details(ui);
+                        });
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            actions(ui, &mut delete);
+                        });
+                    });
+                } else {
+                    details(ui);
+                    ui.horizontal_wrapped(|ui| actions(ui, &mut delete));
+                }
+            }
+
+            if let Some(path) = delete {
+                self.output_folder_msg = Some(
+                    match pdf_ops::delete_output_file_in_dir(&self.output_dir, &path) {
+                        Ok(()) => {
+                            self.refresh_output_files();
+                            "File dihapus.".to_owned()
+                        }
+                        Err(error) => error,
+                    },
+                );
+            }
         });
     }
 
@@ -3801,7 +3093,7 @@ impl VitoPdfApp {
     }
 }
 
-/// Draws a miniature PDF page thumbnail card styled after Stitch's preview cards.
+/// Shows page order, extracted text and the operation applied to each page.
 #[allow(clippy::too_many_arguments)]
 fn draw_page_thumb_card(
     ui: &mut egui::Ui,
@@ -3982,258 +3274,108 @@ fn draw_page_thumb_card(
     clickable && resp.clicked()
 }
 
-fn render_size_limit_bar(ui: &mut egui::Ui, bytes: u64, p: &ThemePalette) {
-    let ratio = (bytes as f32 / MAX_FILE_SIZE_BYTES as f32).clamp(0.0, 1.0);
-    let pct = ((bytes as f64 / MAX_FILE_SIZE_BYTES as f64) * 100.0).round() as u64;
-    let over = bytes > MAX_FILE_SIZE_BYTES;
-    let bar_color = if over {
-        p.primary
-    } else if ratio > 0.8 {
-        Color32::from_rgb(235, 130, 30)
+fn file_move_button(ui: &mut egui::Ui, enabled: bool, up: bool, p: &ThemePalette) -> bool {
+    let label = if up {
+        "Pindah ke atas"
     } else {
-        p.secondary
+        "Pindah ke bawah"
     };
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new("")
+            .fill(p.surface_container_lowest)
+            .min_size(Vec2::splat(26.0)),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let painter = ui.painter();
+    let direction = if up { -1.0 } else { 1.0 };
+    let center = response.rect.center();
+    let tip = center + Vec2::new(0.0, 4.0 * direction);
+    let shoulder = center + Vec2::new(0.0, 0.5 * direction);
+    let stroke = Stroke::new(1.3_f32, if enabled { p.on_surface } else { p.outline });
+    painter.line_segment([center - Vec2::new(0.0, 4.0 * direction), tip], stroke);
+    painter.line_segment([shoulder - Vec2::new(3.5, 0.0), tip], stroke);
+    painter.line_segment([shoulder + Vec2::new(3.5, 0.0), tip], stroke);
+    response.on_hover_text(label).clicked()
+}
 
-    ui.horizontal(|ui| {
-        ui.label(rt_semibold("Kapasitas Gabungan", 11.5, p.on_surface_variant));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(rt_mono_bold(
-                format!(
-                    "{} / {} ({}%)",
-                    pdf_ops::format_bytes(bytes),
-                    pdf_ops::format_bytes(MAX_FILE_SIZE_BYTES),
-                    pct
-                ),
-                11.5,
-                if over { p.primary } else { p.on_surface_variant },
-            ));
+fn page_layout(ui: &mut egui::Ui, vertical_padding: i8, contents: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width();
+    let gutter = if width < 540.0 { 12.0 } else { 28.0 };
+    let content_width = (width - 2.0 * gutter).min(1160.0);
+    let padding = (width - content_width) / 2.0;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(0, vertical_padding))
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(padding);
+                ui.vertical(|ui| {
+                    ui.set_width(content_width);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    contents(ui);
+                });
+            });
         });
-    });
-    ui.add_space(5.0);
-    let (track_rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(track_rect, CornerRadius::same(4), p.surface_container);
-    if ratio > 0.0 {
-        let fill_w = (track_rect.width() * ratio).max(6.0);
-        let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_rect.height()));
-        ui.painter()
-            .rect_filled(fill_rect, CornerRadius::same(4), bar_color);
+}
+
+fn draw_document_stack(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(196.0, 132.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let coral = Color32::from_rgb(235, 130, 117);
+    let paper = Color32::from_rgb(255, 239, 224);
+
+    for (offset, angle, fill) in [
+        (Vec2::new(-24.0, 0.0), -0.29, Color32::from_rgb(126, 74, 73)),
+        (Vec2::new(23.0, -3.0), 0.26, coral),
+    ] {
+        let rotation = egui::emath::Rot2::from_angle(angle);
+        let corners = [
+            Vec2::new(-36.0, -49.0),
+            Vec2::new(36.0, -49.0),
+            Vec2::new(36.0, 49.0),
+            Vec2::new(-36.0, 49.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            corners
+                .into_iter()
+                .map(|point| center + offset + rotation * point)
+                .collect(),
+            fill,
+            Stroke::NONE,
+        ));
     }
-}
 
-#[derive(Clone, Copy)]
-enum PillIcon {
-    Shield,
-    Limit,
-}
-
-#[derive(Clone, Copy)]
-enum FeatureIcon {
-    Lock,
-    Eye,
-    Offline,
-    Folder,
+    let front = Rect::from_center_size(center, Vec2::new(77.0, 108.0));
+    painter.rect_filled(
+        front.translate(Vec2::new(0.0, 4.0)),
+        4,
+        Color32::from_black_alpha(40),
+    );
+    painter.rect_filled(front, 4, paper);
+    painter.text(
+        front.left_top() + Vec2::new(12.0, 18.0),
+        egui::Align2::LEFT_TOP,
+        "PDF",
+        font_bold(22.0),
+        Color32::from_rgb(126, 56, 52),
+    );
+    for (y, length) in [(57.0, 52.0), (69.0, 45.0), (81.0, 33.0)] {
+        let start = front.left_top() + Vec2::new(12.0, y);
+        painter.line_segment(
+            [start, start + Vec2::new(length, 0.0)],
+            Stroke::new(2.0_f32, Color32::from_rgb(190, 143, 131)),
+        );
+    }
 }
 
 fn pill_badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font_semibold(11.5), fg);
-    let size = Vec2::new(galley.size().x + 20.0, 24.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(12), bg);
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text,
-        font_semibold(11.5),
-        fg,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_badge_box(
-    ui: &mut egui::Ui,
-    text: &str,
-    bg: Color32,
-    fg: Color32,
-    border: Option<Color32>,
-    radius: u8,
-    height: f32,
-    font_size: f32,
-    bold_mono: bool,
-) {
-    let font = if bold_mono {
-        font_mono_bold(font_size)
-    } else {
-        FontId::monospace(font_size)
-    };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), fg);
-    let size = Vec2::new(galley.size().x + 18.0, height);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let stroke = border
-        .map(|c| Stroke::new(1.0_f32, c))
-        .unwrap_or(Stroke::NONE);
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(radius),
-        bg,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    ui.painter()
-        .text(rect.center(), egui::Align2::CENTER_CENTER, text, font, fg);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_pill_badge(
-    ui: &mut egui::Ui,
-    icon: PillIcon,
-    text: &str,
-    bg: Color32,
-    fg: Color32,
-    icon_color: Color32,
-    border: Color32,
-) {
-    let font = font_semibold(11.8);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), fg);
-    let height = 28.0;
-    let width = 12.0 + 14.0 + 6.0 + galley.size().x + 12.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(14),
-        bg,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
-
-    let icon_center = Pos2::new(rect.left() + 18.0, rect.center().y);
-    let s = Stroke::new(1.4_f32, icon_color);
-    match icon {
-        PillIcon::Shield => {
-            let pts = vec![
-                Pos2::new(icon_center.x, icon_center.y - 5.5),
-                Pos2::new(icon_center.x + 5.0, icon_center.y - 3.5),
-                Pos2::new(icon_center.x + 4.2, icon_center.y + 2.2),
-                Pos2::new(icon_center.x, icon_center.y + 5.5),
-                Pos2::new(icon_center.x - 4.2, icon_center.y + 2.2),
-                Pos2::new(icon_center.x - 5.0, icon_center.y - 3.5),
-            ];
-            ui.painter()
-                .add(egui::Shape::closed_line(pts, s));
-            ui.painter().line_segment(
-                [
-                    Pos2::new(icon_center.x - 2.2, icon_center.y + 0.2),
-                    Pos2::new(icon_center.x - 0.5, icon_center.y + 2.0),
-                ],
-                s,
-            );
-            ui.painter().line_segment(
-                [
-                    Pos2::new(icon_center.x - 0.5, icon_center.y + 2.0),
-                    Pos2::new(icon_center.x + 2.6, icon_center.y - 1.6),
-                ],
-                s,
-            );
-        }
-        PillIcon::Limit => {
-            let box_r = Rect::from_center_size(icon_center, Vec2::new(11.0, 9.0));
-            ui.painter()
-                .rect_stroke(box_r, CornerRadius::same(2), s, egui::StrokeKind::Inside);
-            ui.painter().line_segment(
-                [
-                    Pos2::new(box_r.left() + 2.5, box_r.center().y),
-                    Pos2::new(box_r.right() - 2.5, box_r.center().y),
-                ],
-                s,
-            );
-        }
-    }
-
-    ui.painter().text(
-        Pos2::new(rect.left() + 31.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        font,
-        fg,
-    );
-}
-
-fn vertical_divider(ui: &mut egui::Ui, height: f32, color: Color32) {
-    ui.add_space(4.0);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, height), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, color);
-    ui.add_space(4.0);
-}
-
-fn nav_back_button(ui: &mut egui::Ui, enabled: bool, dark_mode: bool, p: &ThemePalette) -> bool {
-    let font = font_semibold(12.5);
-    let text = "Kembali";
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font.clone(), p.on_surface);
-    let size = Vec2::new(12.0 + 14.0 + 6.0 + galley.size().x + 14.0, 34.0);
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-    let hovered = enabled && resp.hovered();
-
-    let bg = if hovered {
-        if dark_mode {
-            p.surface_container_high
-        } else {
-            p.surface_container
-        }
-    } else {
-        p.subtle_bg(dark_mode)
-    };
-    let border = if hovered { p.outline } else { p.outline_variant };
-    let fg = if enabled {
-        p.on_surface
-    } else {
-        p.on_surface_variant
-    };
-
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(8),
-        bg,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
-
-    let ac = Pos2::new(rect.left() + 18.0, rect.center().y);
-    let s = Stroke::new(1.6_f32, fg);
-    ui.painter()
-        .line_segment([Pos2::new(ac.x + 4.5, ac.y), Pos2::new(ac.x - 4.0, ac.y)], s);
-    ui.painter().line_segment(
-        [Pos2::new(ac.x - 0.5, ac.y - 3.8), Pos2::new(ac.x - 4.0, ac.y)],
-        s,
-    );
-    ui.painter().line_segment(
-        [Pos2::new(ac.x - 0.5, ac.y + 3.8), Pos2::new(ac.x - 4.0, ac.y)],
-        s,
-    );
-
-    ui.painter().text(
-        Pos2::new(rect.left() + 31.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        font,
-        fg,
-    );
-
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    enabled && resp.clicked()
+    egui::Frame::new()
+        .fill(bg)
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| ui.label(rt_semibold(text, 11.5, fg)));
 }
 
 fn theme_toggle_button(
@@ -4269,7 +3411,11 @@ fn theme_toggle_button(
     } else {
         p.subtle_bg(dark_mode)
     };
-    let border = if hovered { p.outline } else { p.outline_variant };
+    let border = if hovered {
+        p.outline
+    } else {
+        p.outline_variant
+    };
     let fg = if hovered {
         p.on_surface
     } else {
@@ -4296,7 +3442,8 @@ fn theme_toggle_button(
             let a = (i as f32) * std::f32::consts::FRAC_PI_4;
             let p1 = Pos2::new(ic.x + a.cos() * 5.8, ic.y + a.sin() * 5.8);
             let p2 = Pos2::new(ic.x + a.cos() * 7.6, ic.y + a.sin() * 7.6);
-            ui.painter().line_segment([p1, p2], Stroke::new(1.3_f32, fg));
+            ui.painter()
+                .line_segment([p1, p2], Stroke::new(1.3_f32, fg));
         }
     } else {
         // Crescent moon drawn via outer ring + cutout mask matching button bg
@@ -4315,179 +3462,12 @@ fn theme_toggle_button(
         );
     }
 
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
-}
-
-fn folder_output_nav_button(
-    ui: &mut egui::Ui,
-    count: usize,
-    active: bool,
-    dark_mode: bool,
-    p: &ThemePalette,
-) -> bool {
-    let label = "Folder Output";
-    let count_str = count.to_string();
-    let label_font = font_semibold(12.4);
-    let badge_font = font_mono_bold(10.5);
-
-    let label_w = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), label_font.clone(), p.on_surface)
-        .size()
-        .x;
-    let count_w = ui
-        .painter()
-        .layout_no_wrap(count_str.clone(), badge_font.clone(), Color32::WHITE)
-        .size()
-        .x;
-    let badge_w = (count_w + 10.0).max(20.0);
-    let total_w = 12.0 + 16.0 + 7.0 + label_w + 8.0 + badge_w + 10.0;
-
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 34.0), egui::Sense::click());
-    let hovered = resp.hovered();
-
-    let bg = if active {
-        p.primary_btn
-    } else if hovered {
-        if dark_mode {
-            p.surface_container_high
-        } else {
-            p.surface_container
-        }
-    } else {
-        p.subtle_bg(dark_mode)
-    };
-    let fg = if active { p.on_primary_btn } else { p.on_surface };
-    let icon_col = if active {
-        Color32::WHITE
-    } else {
-        p.on_surface_variant
-    };
-    let border = if active {
-        Stroke::NONE
-    } else if hovered {
-        Stroke::new(1.0_f32, p.outline)
-    } else {
-        Stroke::new(1.0_f32, p.outline_variant)
-    };
-
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(8),
-        bg,
-        border,
-        egui::StrokeKind::Inside,
-    );
-
-    // Explicit left-to-right coordinates immune to parent right_to_left layout
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 20.0, rect.center().y),
-        Vec2::splat(15.0),
-    );
-    paint_folder_icon(ui.painter(), icon_rect, icon_col);
-
-    let text_x = rect.left() + 35.0;
-    ui.painter().text(
-        Pos2::new(text_x, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        label_font,
-        fg,
-    );
-
-    let badge_rect = Rect::from_min_size(
-        Pos2::new(text_x + label_w + 8.0, rect.center().y - 10.0),
-        Vec2::new(badge_w, 20.0),
-    );
-    ui.painter().rect_filled(
-        badge_rect,
-        CornerRadius::same(10),
-        if active { Color32::WHITE } else { p.primary_btn },
-    );
-    ui.painter().text(
-        badge_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        &count_str,
-        badge_font,
-        if active { p.primary_btn } else { Color32::WHITE },
-    );
-
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
-}
-
-fn paint_folder_icon(painter: &egui::Painter, r: Rect, color: Color32) {
-    let size = r.width();
-    let s = Stroke::new(1.4_f32, color);
-    let body = Rect::from_min_max(
-        Pos2::new(r.left() + 1.0, r.top() + size * 0.28),
-        Pos2::new(r.right() - 1.0, r.bottom() - 1.5),
-    );
-    painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
-    let tab = Rect::from_min_max(
-        Pos2::new(r.left() + 1.0, r.top() + size * 0.12),
-        Pos2::new(r.left() + size * 0.48, r.top() + size * 0.32),
-    );
-    painter.rect_filled(tab, CornerRadius::same(1), color);
-}
-
-fn draw_small_folder_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-    paint_folder_icon(ui.painter(), r, color);
-}
-
-fn draw_feature_icon(painter: &egui::Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
-    let c = rect.center();
-    let s = Stroke::new(1.5_f32, color);
-    match icon {
-        FeatureIcon::Lock => {
-            let body = Rect::from_center_size(Pos2::new(c.x, c.y + 2.2), Vec2::new(10.0, 7.2));
-            painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
-            let shackle = Rect::from_min_max(
-                Pos2::new(c.x - 2.8, c.y - 5.2),
-                Pos2::new(c.x + 2.8, c.y - 1.0),
-            );
-            painter.rect_stroke(
-                shackle,
-                CornerRadius {
-                    nw: 3,
-                    ne: 3,
-                    sw: 0,
-                    se: 0,
-                },
-                s,
-                egui::StrokeKind::Inside,
-            );
-        }
-        FeatureIcon::Eye => {
-            let outer = Rect::from_center_size(c, Vec2::new(13.0, 8.0));
-            painter.rect_stroke(outer, CornerRadius::same(4), s, egui::StrokeKind::Inside);
-            painter.circle_filled(c, 2.2, color);
-        }
-        FeatureIcon::Offline => {
-            let pts = [
-                Pos2::new(c.x + 1.2, c.y - 6.0),
-                Pos2::new(c.x - 4.2, c.y + 0.5),
-                Pos2::new(c.x + 0.5, c.y + 0.5),
-                Pos2::new(c.x - 1.2, c.y + 6.0),
-                Pos2::new(c.x + 4.2, c.y - 0.5),
-                Pos2::new(c.x - 0.5, c.y - 0.5),
-            ];
-            painter.line_segment([pts[0], pts[1]], s);
-            painter.line_segment([pts[1], pts[2]], s);
-            painter.line_segment([pts[2], pts[3]], s);
-            painter.line_segment([pts[3], pts[4]], s);
-            painter.line_segment([pts[4], pts[5]], s);
-        }
-        FeatureIcon::Folder => {
-            paint_folder_icon(painter, rect.shrink(1.0), color);
-        }
-    }
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Mode {label}"))
+    });
+    resp.on_hover_text(format!("Mode {label}"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn draw_doc_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
@@ -4508,26 +3488,6 @@ fn draw_doc_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
-fn draw_drive_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let c = rect.center();
-    let box_r = Rect::from_center_size(c, Vec2::new(18.0, 13.0));
-    painter.rect_stroke(
-        box_r,
-        CornerRadius::same(3),
-        Stroke::new(1.6_f32, color),
-        egui::StrokeKind::Inside,
-    );
-    painter.line_segment(
-        [
-            Pos2::new(box_r.left() + 2.0, c.y + 1.5),
-            Pos2::new(box_r.right() - 2.0, c.y + 1.5),
-        ],
-        Stroke::new(1.2_f32, color),
-    );
-    painter.circle_filled(Pos2::new(box_r.right() - 4.5, box_r.bottom() - 3.5), 1.5, color);
-}
-
-/// Crisp geometric vector icons for all 12 PDF tools (zero missing glyphs).
 fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
     let c = rect.center();
     let s = Stroke::new(1.8_f32, color);
@@ -4675,15 +3635,22 @@ fn card_frame(dark_mode: bool, ui: &mut egui::Ui, add_contents: impl FnOnce(&mut
         .fill(p.surface_container_lowest)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(20))
-        .show(ui, add_contents);
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
 }
 
 fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
-    let fonts_dir = PathBuf::from(windir).join("Fonts");
+    let fonts_dir = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()))
+            .join("Fonts")
+    } else {
+        PathBuf::from("/usr/share/fonts/truetype/dejavu")
+    };
 
     let mut try_load = |key: &str, filename: &str| -> bool {
         let path = fonts_dir.join(filename);
@@ -4697,12 +3664,18 @@ fn setup_fonts(ctx: &egui::Context) {
         }
     };
 
-    let has_reg = try_load("ui_regular", "segoeui.ttf");
-    let has_semi = try_load("ui_semibold", "seguisb.ttf");
-    let has_bold = try_load("ui_bold", "segoeuib.ttf");
-    let has_mono = try_load("mono_regular", "consola.ttf");
-    let has_mono_bold = try_load("mono_bold", "consolab.ttf");
-    let has_sym = try_load("ui_symbol", "seguisym.ttf");
+    let has_reg = cfg!(windows) && try_load("ui_regular", "segoeui.ttf");
+    let has_semi = cfg!(windows) && try_load("ui_semibold", "seguisb.ttf");
+    let has_bold = try_load(
+        "ui_bold",
+        if cfg!(windows) {
+            "segoeuib.ttf"
+        } else {
+            "DejaVuSans-Bold.ttf"
+        },
+    );
+    let has_mono = cfg!(windows) && try_load("mono_regular", "consola.ttf");
+    let has_sym = cfg!(windows) && try_load("ui_symbol", "seguisym.ttf");
 
     let base_prop = fonts
         .families
@@ -4777,21 +3750,6 @@ fn setup_fonts(ctx: &egui::Context) {
         .families
         .insert(egui::FontFamily::Monospace, mono_list);
 
-    // Monospace Bold (Badges, numeric counters, page labels)
-    let mut mono_bold_list = Vec::new();
-    if has_mono_bold {
-        mono_bold_list.push("mono_bold".to_owned());
-    } else if has_mono {
-        mono_bold_list.push("mono_regular".to_owned());
-    }
-    if has_sym {
-        mono_bold_list.push("ui_symbol".to_owned());
-    }
-    mono_bold_list.extend(base_mono.iter().cloned());
-    fonts
-        .families
-        .insert(egui::FontFamily::Name("mono_bold".into()), mono_bold_list);
-
     ctx.set_fonts(fonts);
 }
 
@@ -4801,10 +3759,6 @@ fn font_bold(size: f32) -> FontId {
 
 fn font_semibold(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name("semibold".into()))
-}
-
-fn font_mono_bold(size: f32) -> FontId {
-    FontId::new(size, egui::FontFamily::Name("mono_bold".into()))
 }
 
 fn rt_bold(text: impl Into<String>, size: f32, color: Color32) -> RichText {
@@ -4826,97 +3780,6 @@ fn rt_body(text: impl Into<String>, size: f32, color: Color32) -> RichText {
         .size(size)
         .color(color)
         .line_height(Some((size * 1.48).round()))
-}
-
-fn rt_mono_bold(text: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
-        .font(font_mono_bold(size))
-        .color(color)
-}
-
-fn primary_cta_button(
-    ui: &mut egui::Ui,
-    text: &str,
-    width: f32,
-    enabled: bool,
-    p: &ThemePalette,
-) -> bool {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 44.0), sense);
-    let hovered = enabled && resp.hovered();
-    let bg = if !enabled {
-        Color32::from_rgba_unmultiplied(p.primary_btn.r(), p.primary_btn.g(), p.primary_btn.b(), 120)
-    } else if hovered {
-        BRAND_RED
-    } else {
-        p.primary_btn
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text,
-        font_bold(14.0),
-        p.on_primary_btn,
-    );
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    enabled && resp.clicked()
-}
-
-fn secondary_full_button(
-    ui: &mut egui::Ui,
-    text: &str,
-    width: f32,
-    enabled: bool,
-    dark_mode: bool,
-    p: &ThemePalette,
-) -> bool {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 38.0), sense);
-    let hovered = enabled && resp.hovered();
-    let bg = if hovered {
-        if dark_mode {
-            p.surface_container_high
-        } else {
-            p.surface_container
-        }
-    } else {
-        p.surface_container_lowest
-    };
-    let border = if hovered { p.outline } else { p.outline_variant };
-    let fg = if enabled {
-        p.on_surface
-    } else {
-        p.on_surface_variant
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(8),
-        bg,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text,
-        font_semibold(13.0),
-        fg,
-    );
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    enabled && resp.clicked()
 }
 
 #[cfg(target_os = "windows")]
