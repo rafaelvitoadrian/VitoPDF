@@ -59,7 +59,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("VitoPDF: Studio PDF Offline")
             .with_inner_size([1200.0, 780.0])
-            .with_min_inner_size([720.0, 540.0])
+            .with_min_inner_size([340.0, 420.0])
             .with_icon(create_app_icon()),
         ..Default::default()
     };
