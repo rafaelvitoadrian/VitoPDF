@@ -8,12 +8,14 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
 
 jobs:
   check-and-test:
     name: Test & Build (Windows)
     runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+      VITOPDF_OCR_MODELS: ${{ runner.temp }}/vitopdf-models
 
     steps:
       - name: Checkout repository
@@ -28,11 +30,14 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Fetch pinned OCR models
+        run: python scripts/fetch-ocr-models.py "$env:VITOPDF_OCR_MODELS"
+
       - name: Run cargo test
         run: cargo test --locked
 
       - name: Run cargo clippy
-        run: cargo clippy --all-targets
+        run: cargo clippy --locked --all-targets
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -43,3 +48,31 @@ jobs:
           name: vitopdf-windows-x64
           path: target/release/vitopdf.exe
           retention-days: 7
+
+  verify-pdf:
+    name: Validate PDF output (Linux)
+    runs-on: ubuntu-latest
+    env:
+      VITOPDF_OCR_MODELS: ${{ runner.temp }}/vitopdf-models
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install independent PDF validator
+        run: sudo apt-get update && sudo apt-get install -y qpdf
+      - name: Test with embedded OCR
+        run: |
+          python scripts/fetch-ocr-models.py "$VITOPDF_OCR_MODELS"
+          cargo test --locked
+      - name: Publish representative PDFs locally and verify their structure
+        run: |
+          cargo build --locked
+          mkdir -p "$RUNNER_TEMP/vitopdf-check/parts"
+          exe=target/debug/vitopdf
+          output="$RUNNER_TEMP/vitopdf-check"
+          "$exe" --cli merge "$output/merged.pdf" contoh_pdf/contoh_1.pdf contoh_pdf/contoh_2.pdf
+          "$exe" --cli split "$output/merged.pdf" "$output/parts" every:2
+          for part in "$output/merged.pdf" "$output/parts/"*.pdf; do
+            qpdf --check "$part"
+          done

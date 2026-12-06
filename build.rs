@@ -1,4 +1,18 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(embedded_ocr)");
+    println!("cargo:rerun-if-env-changed=VITOPDF_OCR_MODELS");
+    if let Some(source) = std::env::var_os("VITOPDF_OCR_MODELS") {
+        let directory = std::path::PathBuf::from(source);
+        let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+        for name in ["text-detection.onnx", "text-recognition.onnx"] {
+            let file = directory.join(name);
+            println!("cargo:rerun-if-changed={}", file.display());
+            std::fs::copy(&file, output.join(name))
+                .unwrap_or_else(|e| panic!("Cannot embed {}: {e}", file.display()));
+        }
+        println!("cargo:rustc-cfg=embedded_ocr");
+    }
+
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=assets/vitopdf.ico");

@@ -219,50 +219,80 @@ impl Tool {
     }
 }
 
+#[derive(Clone)]
+struct PageCard {
+    info: PagePreview,
+    texture: Option<egui::TextureHandle>,
+}
+
 struct FileEntry {
     path: PathBuf,
     size_bytes: u64,
     page_count: Option<usize>,
     is_encrypted: bool,
     pdf_version: Option<String>,
-    pages: Vec<PagePreview>,
+    pages: Vec<PageCard>,
     image_thumb: Option<(egui::TextureHandle, u32, u32)>,
 }
 
 impl FileEntry {
-    fn from_path(path: PathBuf, inspect_pdf: bool, ctx: &egui::Context) -> Self {
-        let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if inspect_pdf {
-            let info = pdf_ops::get_pdf_info(&path).ok();
-            let pages = pdf_ops::get_pdf_page_previews(&path).unwrap_or_default();
-            let page_count = info.as_ref().map(|i| i.page_count).or_else(|| {
-                if pages.is_empty() {
-                    None
-                } else {
-                    Some(pages.len())
-                }
-            });
-            Self {
-                path,
-                size_bytes,
-                page_count,
-                is_encrypted: info.as_ref().map(|i| i.is_encrypted).unwrap_or(false),
-                pdf_version: info.map(|i| i.version),
-                pages,
-                image_thumb: None,
-            }
-        } else {
-            let image_thumb = load_image_thumbnail(&path, ctx);
-            Self {
-                path,
-                size_bytes,
-                page_count: None,
-                is_encrypted: false,
-                pdf_version: None,
-                pages: Vec::new(),
-                image_thumb,
-            }
+    fn from_path(
+        path: PathBuf,
+        tool: Tool,
+        ctx: &egui::Context,
+        thumbnail_budget: &mut usize,
+    ) -> Result<(Self, Option<PdfInfo>), String> {
+        let size_bytes = pdf_ops::validate_input_file_size(&path)?;
+        if tool.accepts_images() {
+            let image_thumb = load_image_thumbnail(&path, ctx)
+                .ok_or_else(|| format!("Gambar tidak bisa dibuka: '{}'.", path.display()))?;
+            return Ok((
+                Self {
+                    path,
+                    size_bytes,
+                    page_count: None,
+                    is_encrypted: false,
+                    pdf_version: None,
+                    pages: Vec::new(),
+                    image_thumb: Some(image_thumb),
+                },
+                None,
+            ));
         }
+
+        let bytes = pdf_ops::read_input(&path)?;
+        let (info, pages) =
+            pdf_ops::inspect_pdf(&bytes).map_err(|e| format!("'{}': {e}", path.display()))?;
+        let limit = if tool == Tool::Unlock {
+            0
+        } else {
+            (*thumbnail_budget).min(pages.len())
+        };
+        let mut renders = if limit > 0 {
+            crate::preview::thumbnails(bytes, limit).into_iter()
+        } else {
+            Vec::new().into_iter()
+        };
+        let pages = pages
+            .into_iter()
+            .map(|page| PageCard {
+                texture: renders.next().flatten().map(|raster| {
+                    *thumbnail_budget -= 1;
+                    texture_from_raster(ctx, raster)
+                }),
+                info: page,
+            })
+            .collect();
+        let entry = Self {
+            path,
+            size_bytes,
+            page_count: Some(info.page_count),
+            is_encrypted: info.is_encrypted,
+            pdf_version: Some(info.version.clone()),
+            pages,
+            image_thumb: None,
+        };
+        Ok((entry, Some(info)))
     }
 
     fn file_name(&self) -> String {
@@ -274,13 +304,26 @@ impl FileEntry {
     }
 }
 
-fn load_image_thumbnail(path: &Path, ctx: &egui::Context) -> Option<(egui::TextureHandle, u32, u32)> {
-    let img = image::open(path).ok()?;
+pub(crate) fn texture_from_raster(
+    ctx: &egui::Context,
+    raster: crate::preview::Raster,
+) -> egui::TextureHandle {
+    let size = [usize::from(raster.width), usize::from(raster.height)];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &raster.rgba);
+    ctx.load_texture("pdf_page", image, egui::TextureOptions::LINEAR)
+}
+
+fn load_image_thumbnail(
+    path: &Path,
+    ctx: &egui::Context,
+) -> Option<(egui::TextureHandle, u32, u32)> {
+    let img = pdf_ops::decode_image(path).ok()?;
     let orig_w = img.width();
     let orig_h = img.height();
     let thumb = img.thumbnail(240, 240).to_rgba8();
     let (tw, th) = thumb.dimensions();
-    let color_img = egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], thumb.as_raw());
+    let color_img =
+        egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], thumb.as_raw());
     let tex_name = format!("thumb_{}", path.display());
     let handle = ctx.load_texture(tex_name, color_img, egui::TextureOptions::LINEAR);
     Some((handle, orig_w, orig_h))
@@ -299,6 +342,12 @@ enum JobStatus {
 }
 
 enum WorkerResult {
+    SourcesLoaded {
+        tool: Tool,
+        files: Vec<FileEntry>,
+        metadata: Option<PdfInfo>,
+        errors: Vec<String>,
+    },
     Success {
         message: String,
         open_target: PathBuf,
@@ -325,6 +374,7 @@ pub struct VitoPdfApp {
     files: Vec<FileEntry>,
     status: JobStatus,
     worker_rx: Option<Receiver<WorkerResult>>,
+    reader: Option<crate::reader::Reader>,
 
     // Tool-specific options
     split_choice: SplitModeChoice,
@@ -365,6 +415,7 @@ impl Default for VitoPdfApp {
             files: Vec::new(),
             status: JobStatus::Idle,
             worker_rx: None,
+            reader: None,
 
             split_choice: SplitModeChoice::ByRanges,
             split_ranges: "1-2, 3-end".to_string(),
@@ -518,6 +569,7 @@ impl VitoPdfApp {
     }
 
     fn select_tool(&mut self, tool: Tool) {
+        self.reader = None;
         self.active_tool = Some(tool);
         self.show_output_folder = false;
         self.confirm_clear_all = false;
@@ -533,6 +585,7 @@ impl VitoPdfApp {
             return;
         }
         self.active_tool = None;
+        self.reader = None;
         self.show_output_folder = false;
         self.confirm_clear_all = false;
         self.files.clear();
@@ -549,6 +602,7 @@ impl VitoPdfApp {
             return;
         }
         self.refresh_output_files();
+        self.reader = None;
         self.output_folder_msg = None;
         self.confirm_clear_all = false;
         self.show_output_folder = true;
@@ -585,73 +639,82 @@ impl VitoPdfApp {
             return;
         }
 
-        let mut valid_paths = Vec::new();
-        let mut rejected_msgs = Vec::new();
-        for p in filtered {
-            match pdf_ops::validate_input_file_size(&p) {
-                Ok(_) => valid_paths.push(p),
-                Err(e) => rejected_msgs.push(e),
-            }
-        }
+        let worker_ctx = ctx.clone();
+        self.spawn_job(
+            "Membaca file dan membuat pratinjau…",
+            ctx.clone(),
+            move || {
+                let mut thumbnail_budget = 36;
+                let mut files = Vec::new();
+                let mut errors = Vec::new();
+                let mut metadata = None;
+                for path in filtered {
+                    match FileEntry::from_path(path, tool, &worker_ctx, &mut thumbnail_budget) {
+                        Ok((entry, info)) => {
+                            files.push(entry);
+                            if !tool.is_multi_file() {
+                                metadata = info;
+                                break;
+                            }
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                }
+                WorkerResult::SourcesLoaded {
+                    tool,
+                    files,
+                    metadata,
+                    errors,
+                }
+            },
+        );
+    }
 
-        self.status = if rejected_msgs.is_empty() {
+    fn finish_loading_sources(
+        &mut self,
+        tool: Tool,
+        mut files: Vec<FileEntry>,
+        metadata: Option<PdfInfo>,
+        errors: Vec<String>,
+    ) {
+        self.status = if errors.is_empty() {
             JobStatus::Idle
         } else {
-            JobStatus::Error(rejected_msgs.join("\n"))
+            JobStatus::Error(errors.join("\n"))
         };
-
-        if valid_paths.is_empty() {
+        if files.is_empty() {
+            return;
+        }
+        if tool.is_multi_file() {
+            self.files.append(&mut files);
             return;
         }
 
-        if !tool.is_multi_file() {
-            self.files.clear();
-            let first = valid_paths.into_iter().next().unwrap();
-            let entry = FileEntry::from_path(first.clone(), !is_img, ctx);
-            let max_p = entry.pages.len() as u32;
-            self.files.push(entry);
-
-            // Auto-adjust sensible defaults for single-file page tools
-            if max_p > 0 {
-                if tool == Tool::Split {
-                    let mid = (max_p / 2).max(1);
-                    if max_p > 1 {
-                        self.split_ranges = format!("1-{mid}, {}-end", mid + 1);
+        let count = files[0].pages.len();
+        self.files = files;
+        if count > 0 {
+            match tool {
+                Tool::Split => {
+                    let mid = count / 2;
+                    self.split_ranges = if count == 1 {
+                        "1".into()
                     } else {
-                        self.split_ranges = "1".to_string();
-                    }
-                } else if tool == Tool::ReorderPages {
-                    self.reorder_spec = format!("1-{max_p}");
-                } else if tool == Tool::ExtractPages {
-                    self.extract_spec = if max_p >= 2 {
-                        "1-2".to_string()
-                    } else {
-                        "1".to_string()
+                        format!("1-{mid}, {}-end", mid + 1)
                     };
-                } else if tool == Tool::RemovePages {
-                    self.remove_spec = "1".to_string();
                 }
-            }
-
-            if tool == Tool::InfoMetadata {
-                match pdf_ops::get_pdf_info(&first) {
-                    Ok(info) => {
-                        self.meta_edit = info.metadata.clone();
-                        self.info_loaded = Some(info);
-                        if rejected_msgs.is_empty() {
-                            self.status = JobStatus::Idle;
-                        }
-                    }
-                    Err(e) => {
-                        self.info_loaded = None;
-                        self.status = JobStatus::Error(e);
-                    }
+                Tool::ReorderPages => self.reorder_spec = format!("1-{count}"),
+                Tool::ExtractPages => {
+                    self.extract_spec = if count == 1 { "1".into() } else { "1-2".into() }
                 }
+                Tool::RemovePages => self.remove_spec = "1".into(),
+                _ => {}
             }
-        } else {
-            for p in valid_paths {
-                self.files.push(FileEntry::from_path(p, !is_img, ctx));
-            }
+        }
+        if tool == Tool::InfoMetadata {
+            self.meta_edit = metadata
+                .as_ref()
+                .map_or_else(PdfMetadata::default, |info| info.metadata.clone());
+            self.info_loaded = metadata;
         }
     }
 
@@ -661,11 +724,11 @@ impl VitoPdfApp {
         };
         let dialog = if tool.accepts_images() {
             rfd::FileDialog::new()
-                .set_title("Pilih File Gambar (Maks. 5 MB/file)")
+                .set_title("Pilih File Gambar")
                 .add_filter("Gambar", &["jpg", "jpeg", "png", "bmp", "webp"])
         } else {
             rfd::FileDialog::new()
-                .set_title("Pilih File PDF (Maks. 5 MB/file)")
+                .set_title("Pilih File PDF")
                 .add_filter("PDF", &["pdf"])
         };
 
@@ -686,30 +749,47 @@ impl VitoPdfApp {
         self.worker_rx = Some(rx);
         self.status = JobStatus::Running(label.to_string());
         std::thread::spawn(move || {
-            let res = job();
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                .unwrap_or_else(|_| WorkerResult::Error("Gagal memproses file.".into()));
             let _ = tx.send(res);
             ctx.request_repaint();
         });
     }
 
     fn poll_worker(&mut self) {
-        if let Some(rx) = &self.worker_rx {
-            if let Ok(result) = rx.try_recv() {
-                self.worker_rx = None;
-                self.status = match result {
-                    WorkerResult::Success {
-                        message,
-                        open_target,
-                        is_dir,
-                    } => JobStatus::Success {
-                        message,
-                        open_target,
-                        is_dir,
-                    },
-                    WorkerResult::Error(e) => JobStatus::Error(e),
+        let Some(receiver) = &self.worker_rx else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                WorkerResult::Error("Proses latar belakang berhenti.".into())
+            }
+        };
+        self.worker_rx = None;
+        match result {
+            WorkerResult::SourcesLoaded {
+                tool,
+                files,
+                metadata,
+                errors,
+            } => {
+                self.finish_loading_sources(tool, files, metadata, errors);
+            }
+            WorkerResult::Success {
+                message,
+                open_target,
+                is_dir,
+            } => {
+                self.status = JobStatus::Success {
+                    message,
+                    open_target,
+                    is_dir,
                 };
                 self.refresh_output_files();
             }
+            WorkerResult::Error(error) => self.status = JobStatus::Error(error),
         }
     }
 
@@ -760,16 +840,18 @@ impl VitoPdfApp {
                 }
                 let out = self.make_output_path("merged");
                 let inputs: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
-                self.spawn_job("Menggabungkan PDF...", ctx, move || {
-                    match pdf_ops::merge_pdfs(&inputs, &out) {
+                self.spawn_job(
+                    "Menggabungkan PDF...",
+                    ctx,
+                    move || match pdf_ops::merge_pdfs(&inputs, &out) {
                         Ok(message) => WorkerResult::Success {
                             message,
                             open_target: out,
                             is_dir: false,
                         },
                         Err(e) => WorkerResult::Error(e),
-                    }
-                });
+                    },
+                );
             }
             Tool::Split => {
                 let out_dir = self.output_dir.clone();
@@ -794,16 +876,18 @@ impl VitoPdfApp {
                 let out = self.make_output_path("removed");
                 let input = self.files[0].path.clone();
                 let spec = self.remove_spec.clone();
-                self.spawn_job("Menghapus halaman...", ctx, move || {
-                    match pdf_ops::remove_pages(&input, &spec, &out) {
+                self.spawn_job(
+                    "Menghapus halaman...",
+                    ctx,
+                    move || match pdf_ops::remove_pages(&input, &spec, &out) {
                         Ok(message) => WorkerResult::Success {
                             message,
                             open_target: out,
                             is_dir: false,
                         },
                         Err(e) => WorkerResult::Error(e),
-                    }
-                });
+                    },
+                );
             }
             Tool::ExtractPages => {
                 let out = self.make_output_path("extracted");
@@ -859,8 +943,10 @@ impl VitoPdfApp {
             Tool::Compress => {
                 let out = self.make_output_path("compressed");
                 let input = self.files[0].path.clone();
-                self.spawn_job("Mengompres PDF...", ctx, move || {
-                    match pdf_ops::compress_pdf(&input, &out) {
+                self.spawn_job(
+                    "Mengompres PDF...",
+                    ctx,
+                    move || match pdf_ops::compress_pdf(&input, &out) {
                         Ok(rep) => {
                             let pct = rep.saved_percent();
                             let message = format!(
@@ -878,8 +964,8 @@ impl VitoPdfApp {
                             }
                         }
                         Err(e) => WorkerResult::Error(e),
-                    }
-                });
+                    },
+                );
             }
             Tool::PageNumbers => {
                 let out = self.make_output_path("numbered");
@@ -900,16 +986,18 @@ impl VitoPdfApp {
                 let out = self.make_output_path("watermark");
                 let input = self.files[0].path.clone();
                 let opts = self.watermark_opts.clone();
-                self.spawn_job("Menambahkan watermark...", ctx, move || {
-                    match pdf_ops::add_watermark(&input, &opts, &out) {
+                self.spawn_job(
+                    "Menambahkan watermark...",
+                    ctx,
+                    move || match pdf_ops::add_watermark(&input, &opts, &out) {
                         Ok(message) => WorkerResult::Success {
                             message,
                             open_target: out,
                             is_dir: false,
                         },
                         Err(e) => WorkerResult::Error(e),
-                    }
-                });
+                    },
+                );
             }
             Tool::ImagesToPdf => {
                 let out = pdf_ops::build_unique_output_path(&self.output_dir, "images", "to_pdf");
@@ -931,16 +1019,18 @@ impl VitoPdfApp {
                 let out = self.make_output_path("unlocked");
                 let input = self.files[0].path.clone();
                 let pass = self.unlock_password.clone();
-                self.spawn_job("Membuka password PDF...", ctx, move || {
-                    match pdf_ops::unlock_pdf(&input, &pass, &out) {
+                self.spawn_job(
+                    "Membuka password PDF...",
+                    ctx,
+                    move || match pdf_ops::unlock_pdf(&input, &pass, &out) {
                         Ok(message) => WorkerResult::Success {
                             message,
                             open_target: out,
                             is_dir: false,
                         },
                         Err(e) => WorkerResult::Error(e),
-                    }
-                });
+                    },
+                );
             }
             Tool::InfoMetadata => {
                 let out = self.make_output_path("metadata");
@@ -967,16 +1057,18 @@ impl VitoPdfApp {
         }
         let out = self.make_output_path("reversed");
         let input = self.files[0].path.clone();
-        self.spawn_job("Membalik urutan halaman...", ctx, move || {
-            match pdf_ops::reverse_pages(&input, &out) {
+        self.spawn_job(
+            "Membalik urutan halaman...",
+            ctx,
+            move || match pdf_ops::reverse_pages(&input, &out) {
                 Ok(message) => WorkerResult::Success {
                     message,
                     open_target: out,
                     is_dir: false,
                 },
                 Err(e) => WorkerResult::Error(e),
-            }
-        });
+            },
+        );
     }
 }
 
@@ -1066,6 +1158,12 @@ impl eframe::App for VitoPdfApp {
                         });
                     });
             });
+
+        if let Some(reader) = &mut self.reader
+            && !reader.show(ctx)
+        {
+            self.reader = None;
+        }
 
         let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if is_hovering_files && self.active_tool.is_some() && !self.show_output_folder {
@@ -1541,10 +1639,82 @@ impl VitoPdfApp {
                 Tool::ImagesToPdf | Tool::PageNumbers | Tool::Watermark | Tool::Unlock
             ) {
                 ui.label(rt_body(
-                    "Kartu halaman menampilkan cuplikan teks dan simulasi perubahan.",
+                    "Thumbnail memperlihatkan halaman sumber. Buka pembaca untuk melihat halaman lain.",
                     12.0,
                     p.on_surface_variant,
                 ));
+            }
+            if !tool.accepts_images() {
+                ui.menu_button("Buka pembaca PDF", |ui| {
+                    for entry in &self.files {
+                        if !entry.pages.is_empty() && ui.button(entry.file_name()).clicked() {
+                            self.reader = Some(crate::reader::Reader::open(
+                                ui.ctx(),
+                                entry.path.clone(),
+                                entry.pages.len(),
+                            ));
+                            ui.close_menu();
+                        }
+                    }
+                });
+            }
+            if !tool.accepts_images() && !is_running {
+                let mut selected = None;
+                ui.menu_button("Alat dokumen", |ui| {
+                    for entry in self.files.iter().filter(|entry| !entry.pages.is_empty()) {
+                        ui.menu_button(entry.file_name(), |ui| {
+                            if ui.button("Buat PDF yang bisa dicari (OCR)").clicked() {
+                                selected = Some((entry.path.clone(), true));
+                                ui.close_menu();
+                            }
+                            if ui.button("Jalankan skrip PDF…").clicked() {
+                                selected = Some((entry.path.clone(), false));
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                });
+                if let Some((source, ocr)) = selected {
+                    let script = if ocr {
+                        None
+                    } else {
+                        rfd::FileDialog::new()
+                            .set_title("Pilih skrip PDF")
+                            .add_filter("JSON", &["json"])
+                            .pick_file()
+                    };
+                    if ocr || script.is_some() {
+                        let stem = source
+                            .file_stem()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("dokumen");
+                        let output = pdf_ops::build_unique_output_path(
+                            &self.output_dir,
+                            stem,
+                            if ocr { "ocr" } else { "edited" },
+                        );
+                        self.spawn_job("Memproses dokumen…", ui.ctx().clone(), move || {
+                            let result = match script {
+                                Some(path) => pdf_ops::read_input(&path)
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+                                    })
+                                    .and_then(|recipe| {
+                                        crate::workbench::run(&source, &output, recipe)
+                                    }),
+                                None => crate::workbench::ocr(&source, &output),
+                            };
+                            match result {
+                                Ok(_) => WorkerResult::Success {
+                                    message: format!("PDF tersimpan di {}", output.display()),
+                                    open_target: output,
+                                    is_dir: false,
+                                },
+                                Err(error) => WorkerResult::Error(error),
+                            }
+                        });
+                    }
+                }
             }
             ui.separator();
 
@@ -1601,7 +1771,7 @@ impl VitoPdfApp {
                         page,
                         0,
                         &format!("#{output_idx}"),
-                        &format!("F{} • Hal {}", file_idx + 1, page.page_num),
+                        &format!("F{} • Hal {}", file_idx + 1, page.info.page_num),
                         Some(&short_name),
                         accent,
                         false,
@@ -1769,13 +1939,13 @@ impl VitoPdfApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
             for page in pages_clone.iter().take(40) {
-                let marked = to_remove.contains(&page.page_num);
+                let marked = to_remove.contains(&page.info.page_num);
                 let clicked = draw_page_thumb_card(
                     ui,
                     self.dark_mode,
                     page,
                     0,
-                    &format!("Hal {}", page.page_num),
+                    &format!("Hal {}", page.info.page_num),
                     if marked { "HAPUS" } else { "SIMPAN" },
                     None,
                     if marked { BRAND_RED } else { SAFE_GREEN },
@@ -1783,7 +1953,7 @@ impl VitoPdfApp {
                     !is_running,
                 );
                 if clicked {
-                    toggled = Some(page.page_num);
+                    toggled = Some(page.info.page_num);
                 }
             }
         });
@@ -1823,13 +1993,13 @@ impl VitoPdfApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
             for page in pages_clone.iter().take(40) {
-                let is_sel = selected.contains(&page.page_num);
+                let is_sel = selected.contains(&page.info.page_num);
                 let clicked = draw_page_thumb_card(
                     ui,
                     self.dark_mode,
                     page,
                     0,
-                    &format!("Hal {}", page.page_num),
+                    &format!("Hal {}", page.info.page_num),
                     if is_sel { "EKSTRAK" } else { "Lewati" },
                     None,
                     if is_sel {
@@ -1841,7 +2011,7 @@ impl VitoPdfApp {
                     !is_running,
                 );
                 if clicked {
-                    toggled = Some(page.page_num);
+                    toggled = Some(page.info.page_num);
                 }
             }
         });
@@ -1939,7 +2109,7 @@ impl VitoPdfApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
             for page in entry.pages.iter().take(36) {
-                let will_rot = target_set.contains(&page.page_num);
+                let will_rot = target_set.contains(&page.info.page_num);
                 let delta = if will_rot { self.rotate_angle } else { 0 };
                 let badge = if will_rot {
                     format!("↻ {}°", self.rotate_angle)
@@ -1951,7 +2121,7 @@ impl VitoPdfApp {
                     self.dark_mode,
                     page,
                     delta,
-                    &format!("Hal {}", page.page_num),
+                    &format!("Hal {}", page.info.page_num),
                     &badge,
                     None,
                     if will_rot {
@@ -1987,7 +2157,7 @@ impl VitoPdfApp {
                     self.dark_mode,
                     page,
                     0,
-                    &format!("Hal {}", page.page_num),
+                    &format!("Hal {}", page.info.page_num),
                     "Lossless",
                     None,
                     Tool::Compress.accent_color(),
@@ -2318,11 +2488,7 @@ impl VitoPdfApp {
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
                 fn show_or_dash(s: &str) -> &str {
-                    if s.trim().is_empty() {
-                        "-"
-                    } else {
-                        s.trim()
-                    }
+                    if s.trim().is_empty() { "-" } else { s.trim() }
                 }
                 ui.label(
                     RichText::new(show_or_dash(&self.meta_edit.title))
@@ -2336,7 +2502,10 @@ impl VitoPdfApp {
                     "Kata Kunci: {}",
                     show_or_dash(&self.meta_edit.keywords)
                 ));
-                ui.label(format!("Pembuat: {}", show_or_dash(&self.meta_edit.creator)));
+                ui.label(format!(
+                    "Pembuat: {}",
+                    show_or_dash(&self.meta_edit.creator)
+                ));
                 ui.label(RichText::new("Producer: VitoPDF (Rust)").size(11.5).weak());
             });
 
@@ -2352,7 +2521,7 @@ impl VitoPdfApp {
                         self.dark_mode,
                         page,
                         0,
-                        &format!("Hal {}", page.page_num),
+                        &format!("Hal {}", page.info.page_num),
                         "PDF",
                         None,
                         Tool::InfoMetadata.accent_color(),
@@ -3098,7 +3267,7 @@ impl VitoPdfApp {
 fn draw_page_thumb_card(
     ui: &mut egui::Ui,
     dark_mode: bool,
-    page: &PagePreview,
+    page: &PageCard,
     extra_rotation: i64,
     top_label: &str,
     status_badge: &str,
@@ -3108,11 +3277,11 @@ fn draw_page_thumb_card(
     clickable: bool,
 ) -> bool {
     let p = ThemePalette::from_dark(dark_mode);
-    let total_rot = (page.rotation + extra_rotation).rem_euclid(360);
+    let total_rot = (page.info.rotation + extra_rotation).rem_euclid(360);
     let (eff_w, eff_h) = if total_rot == 90 || total_rot == 270 {
-        (page.height_pt, page.width_pt)
+        (page.info.height_pt, page.info.width_pt)
     } else {
-        (page.width_pt, page.height_pt)
+        (page.info.width_pt, page.info.height_pt)
     };
     let is_landscape = eff_w > eff_h * 1.05;
     let card_size = if is_landscape {
@@ -3179,11 +3348,9 @@ fn draw_page_thumb_card(
             p.on_surface_variant,
         )
     };
-    let badge_galley = ui.painter().layout_no_wrap(
-        status_badge.to_string(),
-        FontId::monospace(9.0),
-        badge_fg,
-    );
+    let badge_galley =
+        ui.painter()
+            .layout_no_wrap(status_badge.to_string(), FontId::monospace(9.0), badge_fg);
     let badge_w = badge_galley.size().x + 8.0;
     let badge_rect = Rect::from_min_size(
         Pos2::new(rect.right() - 8.0 - badge_w, rect.top() + 7.0),
@@ -3213,48 +3380,30 @@ fn draw_page_thumb_card(
         egui::StrokeKind::Inside,
     );
 
-    // Subtle decorative header bars at top of miniature page
-    let bar_x = paper_rect.left() + 8.0;
-    let bar_w = (paper_rect.width() - 16.0).max(16.0);
-    let bar_y1 = paper_rect.top() + 8.0;
-    ui.painter().rect_filled(
-        Rect::from_min_size(Pos2::new(bar_x, bar_y1), Vec2::new(bar_w * 0.72, 4.0)),
-        2.0,
-        Color32::from_rgba_unmultiplied(p.on_surface.r(), p.on_surface.g(), p.on_surface.b(), 150),
-    );
-    ui.painter().rect_filled(
-        Rect::from_min_size(Pos2::new(bar_x, bar_y1 + 7.0), Vec2::new(bar_w * 0.45, 3.0)),
-        1.5,
-        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 145),
-    );
-
-    // Body snippet or placeholder lines
-    let body_rect = Rect::from_min_max(
-        Pos2::new(paper_rect.left() + 8.0, bar_y1 + 15.0),
-        Pos2::new(paper_rect.right() - 8.0, paper_rect.bottom() - 6.0),
-    );
-    if !page.snippet.is_empty() {
+    if let Some(texture) = &page.texture {
+        let angle = (extra_rotation.rem_euclid(360) as f32).to_radians();
+        let swap_axes = extra_rotation.rem_euclid(180) == 90;
+        let size = texture.size_vec2();
+        let projected = if swap_axes {
+            Vec2::new(size.y, size.x)
+        } else {
+            size
+        };
+        let inset = paper_rect.shrink(3.0);
+        let scale = (inset.width() / projected.x).min(inset.height() / projected.y);
+        let image = egui::Image::new((texture.id(), size * scale))
+            .rotate(angle, Vec2::splat(0.5))
+            .tint(if dimmed {
+                Color32::from_white_alpha(105)
+            } else {
+                Color32::WHITE
+            });
+        image.paint_at(ui, Rect::from_center_size(inset.center(), size * scale));
+    } else if !page.info.snippet.is_empty() {
+        let body_rect = paper_rect.shrink(7.0);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body_rect));
         child.set_clip_rect(body_rect);
-        let text_col = if dimmed {
-            p.outline
-        } else {
-            p.on_surface_variant
-        };
-        child.label(RichText::new(&page.snippet).size(9.5).color(text_col));
-    } else {
-        for i in 0..4 {
-            let y = body_rect.top() + 3.0 + i as f32 * 10.0;
-            if y + 3.0 > body_rect.bottom() {
-                break;
-            }
-            let w = body_rect.width() * if i == 3 { 0.55 } else { 0.88 };
-            ui.painter().rect_filled(
-                Rect::from_min_size(Pos2::new(body_rect.left(), y), Vec2::new(w, 3.5)),
-                1.5,
-                p.surface_container_high,
-            );
-        }
+        child.label(rt_body(&page.info.snippet, 9.5, p.on_surface_variant));
     }
 
     // Optional footer note (source filename)

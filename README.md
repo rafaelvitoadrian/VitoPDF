@@ -2,7 +2,7 @@
 
 Studio PDF desktop **100% offline** yang dibangun dengan **Rust** (`eframe` / `egui` + `lopdf`), dikemas menjadi satu file eksekusi tunggal (`vitopdf.exe`) tanpa instalasi dan tanpa koneksi internet.
 
-Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke satu folder terkelola (`vitopdf_output/`) dengan batas aman **5 MB per file**.
+Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke satu folder terkelola (`vitopdf_output/`) dengan batas masukan **256 MiB per file**. Hasil boleh melebihi ukuran tersebut.
 
 ---
 
@@ -16,7 +16,7 @@ Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak p
 
 ### Workspace Alat & Pratinjau Langsung
 
-Lihat cuplikan teks dan simulasi urutan, rotasi, penomoran, atau watermark sebelum menyimpan. Batas 5 MB berlaku untuk setiap file masukan dan keluaran.
+Lihat thumbnail halaman asli serta simulasi urutan, rotasi, penomoran, dan watermark. Pilih **Buka pembaca PDF** untuk melihat halaman lain, memperbesar, mencari teks, dan melompat lewat bookmark. Aplikasi membaca dokumen dan merender thumbnail di latar belakang.
 
 ![Workspace Gabung PDF dan Pratinjau Langsung](docs/screenshots/workspace-gabung.png)
 
@@ -51,14 +51,38 @@ Semua hasil proses disimpan di satu folder `vitopdf_output/` dengan fitur buka l
 
 - **100% Offline**: Tidak ada panggilan jaringan, telemetri, atau unggahan dokumen ke server eksternal.
 - **File Asli Tidak Diubah**: Semua operasi membaca file sumber sebagai *read-only* dan menulis file baru ke `vitopdf_output/`.
-- **Penyimpanan Atomik**: Output ditulis terlebih dahulu ke file sementara (`.vito.tmp`), diverifikasi header `%PDF-` dan ukurannya, lalu dipindahkan ke nama final untuk mencegah file korup.
-- **Batas 5 MB per File**: Validasi ukuran diterapkan pada input maupun output untuk menjaga proses tetap ringan dan responsif.
-- **Dukungan Argumen CLI**: Anda dapat membuka file atau mode tertentu langsung lewat command line, misalnya:
-  ```powershell
-  vitopdf.exe --dark
-  vitopdf.exe --output
-  vitopdf.exe --tool merge dokumen1.pdf dokumen2.pdf
-  ```
+- **Penyimpanan Atomik**: Hasil ditulis ke file sementara di folder tujuan dan dipublikasikan tanpa menimpa file yang sudah ada. Hasil gabung dan pisah dibuka ulang untuk memeriksa jumlah halaman.
+- **Keutuhan dokumen**. Gabung membawa bookmark, field formulir, lampiran tingkat dokumen, serta tujuan tautan internal. Pisah mempertahankan bookmark untuk halaman yang ikut disalin.
+- **Batas masukan 256 MiB**. Batas ini menjaga penggunaan memori saat membuka dokumen. Hasil dapat lebih besar. File yang akan dibuka kembali sebagai masukan tetap mengikuti batas masukan.
+
+## OCR dan alat dokumen
+
+Di panel **Pratinjau**, buka **Alat dokumen**, pilih file, lalu pilih **Buat PDF yang bisa dicari (OCR)**. EXE rilis sudah menyertakan model OCR untuk teks Latin. Dokumen asli tetap disimpan terpisah.
+
+**Jalankan skrip PDF** menerima prosedur JSON untuk menyisipkan halaman, membatalkan dan mengulangi perubahan, mengisi formulir, menambah komentar, meredaksi isi, menerapkan password dan izin, serta menandatangani dokumen dengan identitas digital. Aplikasi menyimpan hasilnya di folder `vitopdf_output/`.
+
+Contoh prosedur yang menyisipkan satu halaman kosong sebagai halaman kedua.
+
+```json
+{
+  "steps": [
+    {"tool": "page_insert_blank", "args": {"at": 2}}
+  ]
+}
+```
+
+## CLI dari EXE yang sama
+
+```powershell
+.\vitopdf-windows-x64.exe --cli info laporan.pdf
+.\vitopdf-windows-x64.exe --cli merge gabungan.pdf laporan.pdf lampiran.pdf
+.\vitopdf-windows-x64.exe --cli render laporan.pdf halaman-1.png 1
+.\vitopdf-windows-x64.exe --cli ocr hasil-scan.pdf bisa-dicari.pdf
+.\vitopdf-windows-x64.exe --cli tools
+.\vitopdf-windows-x64.exe --cli workbench laporan.pdf hasil.pdf prosedur.json
+```
+
+`--cli tools` menampilkan skema argumen untuk setiap langkah. Mode workbench menetapkan ID dokumen secara otomatis. Untuk membuka dokumen terenkripsi, simpan password sebagai properti `password` tingkat atas pada skrip. CLI menolak tujuan yang sudah ada. Untuk menunggu proses EXE GUI dari skrip PowerShell, gunakan `Start-Process -Wait -PassThru`.
 
 ---
 
@@ -82,6 +106,11 @@ cargo test
 # Jalankan aplikasi dalam mode pengembangan
 cargo run
 
+# Untuk menyertakan OCR pada build lokal (PowerShell)
+$env:VITOPDF_OCR_MODELS = Join-Path $PWD "target/ocr-models"
+python scripts/fetch-ocr-models.py $env:VITOPDF_OCR_MODELS
+cargo test --locked
+
 # Build single-exe release yang teroptimasi
 cargo build --release
 ```
@@ -92,14 +121,16 @@ File binary hasil build berada di `target/release/vitopdf.exe`.
 
 ## Membuat Rilis Baru di GitHub
 
-Repositori ini dilengkapi GitHub Actions untuk CI dan pembuatan Release otomatis:
+GitHub Actions menjalankan uji unit di Windows dan validasi independen qpdf di Linux. Rilis Windows menyertakan model OCR di dalam EXE, lalu menguji EXE itu dari folder yang bersih.
 
-- **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): berjalan otomatis pada setiap `push` dan `pull_request` ke `main` untuk mengecek format, `clippy`, `cargo test`, dan build release.
+- **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) berjalan saat push dan pull request ke `main`.
 - **Release** ([.github/workflows/release.yml](.github/workflows/release.yml)): berjalan otomatis saat Anda mendorong tag versi `v*` (atau dijalankan manual lewat tab *Actions*):
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 Workflow akan membangun `vitopdf-windows-x64.exe`, membuat checksum `SHA256SUMS.txt`, dan mempublikasikan halaman **GitHub Release** secara otomatis.
+
+Lisensi komponen tertanam tersedia di [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) dan melalui `--cli licenses`.

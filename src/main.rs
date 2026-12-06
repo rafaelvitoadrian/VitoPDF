@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod cli;
 mod pdf_ops;
+mod preview;
+mod reader;
+mod workbench;
 
 use eframe::egui;
 
@@ -55,6 +59,19 @@ fn create_app_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--cli") {
+        #[cfg(windows)]
+        cli::attach_console();
+        match cli::run(args.collect()) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("VitoPDF: Studio PDF Offline")

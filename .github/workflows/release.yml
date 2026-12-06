@@ -9,7 +9,7 @@ on:
       tag:
         description: "Versi tag rilis (contoh: v0.1.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
 
 permissions:
   contents: write
@@ -17,6 +17,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+  VITOPDF_OCR_MODELS: ${{ runner.temp }}/vitopdf-models
 
 jobs:
   build-and-release:
@@ -35,11 +36,28 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Fetch pinned OCR models
+        run: python scripts/fetch-ocr-models.py "$env:VITOPDF_OCR_MODELS"
+
       - name: Run unit tests
         run: cargo test --locked
 
       - name: Build optimized single-exe
         run: cargo build --release --locked
+
+      - name: Smoke test a standalone Windows executable
+        shell: pwsh
+        run: |
+          $fixture = Join-Path "$PWD" 'contoh_pdf/contoh_1.pdf'
+          $directory = Join-Path $env:RUNNER_TEMP 'vitopdf-portable-smoke'
+          New-Item -ItemType Directory -Path $directory -Force | Out-Null
+          $executable = Join-Path $directory 'vitopdf.exe'
+          Copy-Item target/release/vitopdf.exe $executable
+          $target = Join-Path $directory 'page.png'
+          $process = Start-Process -FilePath $executable -WorkingDirectory $directory -ArgumentList "--cli render `"$fixture`" `"$target`" 1" -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or -not (Test-Path $target)) {
+            throw "Standalone EXE smoke test failed with exit code $($process.ExitCode)"
+          }
 
       - name: Sign Windows executable (if certificate secrets configured)
         shell: pwsh

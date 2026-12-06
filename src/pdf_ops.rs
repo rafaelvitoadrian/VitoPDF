@@ -1,13 +1,14 @@
-use flate2::write::ZlibEncoder;
 use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
-use std::collections::{BTreeMap, HashSet};
-use std::io::Write;
+use std::collections::HashSet;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Batas maksimal ukuran file input & output (5 MB).
-pub const MAX_FILE_SIZE_BYTES: u64 = 5 * 1024 * 1024;
+/// Batas masukan untuk parser yang membaca seluruh file ke memori.
+pub const MAX_FILE_SIZE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct OutputFileItem {
@@ -61,16 +62,16 @@ pub fn build_unique_output_path(output_dir: &Path, stem: &str, suffix: &str) -> 
     candidate
 }
 
-/// Validasi ukuran file input tidak melebihi 5 MB.
+/// Periksa ukuran sumber sebelum memuat isi file.
 pub fn validate_input_file_size(path: &Path) -> Result<u64, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|e| format!("Gagal membaca file '{}': {e}", path.display()))?
-        .len();
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("Gagal membaca file '{}': {e}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("'{}' bukan file biasa.", path.display()));
+    }
+    let size = metadata.len();
     if size > MAX_FILE_SIZE_BYTES {
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file");
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
         return Err(format!(
             "File '{name}' ({}) melebihi batas maksimal {}.",
             format_bytes(size),
@@ -80,59 +81,79 @@ pub fn validate_input_file_size(path: &Path) -> Result<u64, String> {
     Ok(size)
 }
 
-/// Menyimpan dokumen PDF secara atomik (lewat file sementara `.tmp`),
-/// memverifikasi integritas header `%PDF-` dan ukuran maksimal 5 MB sebelum
-/// mengganti nama ke file tujuan agar data selalu aman dan tidak korup.
-fn save_pdf_checked(doc: &mut Document, output: &Path) -> Result<u64, String> {
-    if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Gagal membuat folder output: {e}"))?;
-    }
-
-    let tmp_path = output.with_extension("vito.tmp");
-    if let Err(e) = doc.save(&tmp_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("Gagal menyimpan PDF '{}': {e}", output.display()));
-    }
-
-    let size = match std::fs::metadata(&tmp_path) {
-        Ok(m) => m.len(),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("Gagal memeriksa ukuran output: {e}"));
-        }
-    };
-
-    if size == 0 {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err("Hasil PDF kosong sehingga dibatalkan demi keamanan data.".to_string());
-    }
-
-    if size > MAX_FILE_SIZE_BYTES {
-        let _ = std::fs::remove_file(&tmp_path);
+/// Baca paling banyak satu byte di atas batas agar perubahan ukuran setelah pemeriksaan
+/// metadata tidak membuat pembacaan berjalan tanpa batas.
+pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
+    validate_input_file_size(path)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_SIZE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Gagal membaca '{}': {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_FILE_SIZE_BYTES {
         return Err(format!(
-            "Hasil PDF ({}) melebihi batas maksimal {} sehingga dibatalkan.",
-            format_bytes(size),
+            "File melebihi batas {}",
             format_bytes(MAX_FILE_SIZE_BYTES)
         ));
     }
+    Ok(bytes)
+}
 
-    // Verifikasi cepat header PDF valid
-    if let Ok(mut f) = std::fs::File::open(&tmp_path) {
-        use std::io::Read;
-        let mut header = [0u8; 5];
-        if f.read_exact(&mut header).is_err() || &header != b"%PDF-" {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err("Verifikasi integritas PDF gagal; file sementara dibersihkan.".to_string());
-        }
+/// Kirim hasil melalui file sementara di direktori tujuan. persist_noclobber
+/// mencegah sumber atau hasil proses lain tertimpa.
+pub(crate) fn publish_pdf(
+    output: &Path,
+    save: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<u64, String> {
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| format!("Gagal membuat folder tujuan: {e}"))?;
+    let mut temporary = tempfile::Builder::new()
+        .suffix(".vito.tmp")
+        .tempfile_in(parent)
+        .map_err(|e| format!("Gagal membuat file sementara: {e}"))?;
+    let file = temporary.as_file_mut();
+    save(file).map_err(|e| format!("Gagal menyimpan PDF: {e}"))?;
+    let size = file
+        .seek(std::io::SeekFrom::Start(0))
+        .and_then(|_| file.metadata().map(|m| m.len()))
+        .map_err(|e| format!("Gagal memeriksa hasil PDF: {e}"))?;
+    let mut header = [0; 5];
+    if file.read_exact(&mut header).is_err() || &header != b"%PDF-" {
+        return Err("Header PDF hasil tidak valid.".to_owned());
     }
-
-    if let Err(e) = std::fs::rename(&tmp_path, output) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("Gagal memindahkan file hasil ke tujuan: {e}"));
-    }
-
+    file.sync_all()
+        .map_err(|e| format!("Gagal menyinkronkan hasil PDF: {e}"))?;
+    temporary
+        .persist_noclobber(output)
+        .map_err(|e| format!("Gagal menyimpan ke '{}': {e}", output.display()))?;
     Ok(size)
+}
+
+fn save_pdf_checked(doc: &mut Document, output: &Path) -> Result<u64, String> {
+    publish_pdf(output, |file| doc.save_to(file))
+}
+
+fn open_structured_pdf(path: &Path) -> Result<pdfcraft_cos::Document, String> {
+    pdfcraft_cos::Document::open(Arc::new(read_input(path)?))
+        .map_err(|e| format!("Gagal membuka '{}': {e}", path.display()))
+}
+
+fn save_structured_pdf(doc: &pdfcraft_cos::Document, output: &Path) -> Result<(), String> {
+    let bytes = Arc::new(
+        pdfcraft_cos::write_full(doc, &pdfcraft_cos::SaveOptions::default())
+            .map_err(|e| format!("Gagal menulis PDF: {e}"))?,
+    );
+    let reopened = pdfcraft_cos::Document::open(Arc::clone(&bytes))
+        .map_err(|e| format!("Hasil PDF tidak dapat dibuka ulang: {e}"))?;
+    let expected = pdfcraft_organize::page_count(doc).map_err(|e| e.to_string())?;
+    let actual = pdfcraft_organize::page_count(&reopened).map_err(|e| e.to_string())?;
+    if actual != expected {
+        return Err("Jumlah halaman hasil PDF tidak konsisten.".to_owned());
+    }
+    publish_pdf(output, |file| file.write_all(bytes.as_slice()))?;
+    Ok(())
 }
 
 /// Membaca daftar semua file di dalam folder output (diurutkan dari yang terbaru).
@@ -143,7 +164,7 @@ pub fn list_output_files(output_dir: &Path) -> Vec<OutputFileItem> {
     let mut items = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) || !is_pdf_path(&path) {
             continue;
         }
         let name = path
@@ -169,14 +190,22 @@ pub fn list_output_files(output_dir: &Path) -> Vec<OutputFileItem> {
     items
 }
 
+fn is_pdf_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
 /// Menghapus satu file output secara aman (memastikan file berada di dalam `output_dir`).
 pub fn delete_output_file_in_dir(output_dir: &Path, path: &Path) -> Result<(), String> {
-    let canon_dir = std::fs::canonicalize(output_dir)
-        .map_err(|e| format!("Folder output tidak valid: {e}"))?;
-    let canon_file = std::fs::canonicalize(path)
-        .map_err(|e| format!("File tidak ditemukan: {e}"))?;
-    if !canon_file.starts_with(&canon_dir) {
-        return Err("Ditolak demi keamanan: file berada di luar folder output VitoPDF.".to_string());
+    let canon_dir =
+        std::fs::canonicalize(output_dir).map_err(|e| format!("Folder output tidak valid: {e}"))?;
+    let canon_file =
+        std::fs::canonicalize(path).map_err(|e| format!("File tidak ditemukan: {e}"))?;
+    if canon_file.parent() != Some(canon_dir.as_path()) || !is_pdf_path(&canon_file) {
+        return Err(
+            "Ditolak demi keamanan: file berada di luar folder output VitoPDF.".to_string(),
+        );
     }
     std::fs::remove_file(&canon_file)
         .map_err(|e| format!("Gagal menghapus '{}': {e}", path.display()))
@@ -202,19 +231,27 @@ pub struct PagePreview {
     pub snippet: String,
 }
 
-/// Mengambil pratinjau ringan (dimensi, rotasi, dan cuplikan teks) setiap halaman PDF.
-pub fn get_pdf_page_previews(path: &Path) -> Result<Vec<PagePreview>, String> {
-    let mut doc = Document::load(path)
-        .map_err(|e| format!("Gagal memuat pratinjau '{}': {e}", path.display()))?;
-    if doc.is_encrypted() {
-        let _ = doc.decrypt("");
-    }
-    flatten_inherited_page_attrs(&mut doc);
+/// Ambil informasi dan geometri dari satu pembacaan dokumen.
+pub fn inspect_pdf(bytes: &[u8]) -> Result<(PdfInfo, Vec<PagePreview>), String> {
+    let mut doc = Document::load_mem(bytes).map_err(|e| format!("Gagal membuka PDF: {e}"))?;
+    let encrypted = doc.is_encrypted();
+    let locked = encrypted && doc.decrypt("").is_err();
+    let info = pdf_info(&doc, bytes.len() as u64, encrypted);
+    let pages = if locked {
+        Vec::new()
+    } else {
+        page_previews(&mut doc)
+    };
+    Ok((info, pages))
+}
+
+fn page_previews(doc: &mut Document) -> Vec<PagePreview> {
+    flatten_inherited_page_attrs(doc);
     let pages = doc.get_pages();
     let mut previews = Vec::with_capacity(pages.len());
 
     for (page_num, page_id) in pages {
-        let (_, _, w, h) = get_page_box(&doc, page_id);
+        let (_, _, w, h) = get_page_box(doc, page_id);
         let rotation = doc
             .get_dictionary(page_id)
             .ok()
@@ -224,11 +261,12 @@ pub fn get_pdf_page_previews(path: &Path) -> Result<Vec<PagePreview>, String> {
             .rem_euclid(360);
 
         // Ambil cuplikan teks halaman (maks 90 karakter)
-        let raw_text = doc.extract_text(&[page_num]).unwrap_or_default();
-        let cleaned: String = raw_text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let raw_text = if page_num <= 36 {
+            doc.extract_text(&[page_num]).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let cleaned: String = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
         let snippet = if cleaned.chars().count() > 85 {
             let s: String = cleaned.chars().take(82).collect();
             format!("{s}...")
@@ -244,7 +282,7 @@ pub fn get_pdf_page_previews(path: &Path) -> Result<Vec<PagePreview>, String> {
             snippet,
         });
     }
-    Ok(previews)
+    previews
 }
 
 /// Mengubah daftar nomor halaman terurut menjadi format ringkas, contoh `[1,2,3,5]` -> `"1-3, 5"`.
@@ -588,8 +626,7 @@ fn parse_single_page(token: &str, max_page: u32) -> Result<u32, String> {
 
 /// Loads a PDF document and automatically unlocks empty-password encrypted PDFs.
 fn load_pdf(path: &Path) -> Result<Document, String> {
-    validate_input_file_size(path)?;
-    let mut doc = Document::load(path)
+    let mut doc = Document::load_mem(&read_input(path)?)
         .map_err(|e| format!("Gagal membuka '{}': {e}", path.display()))?;
     if doc.is_encrypted() {
         if doc.decrypt("").is_err() {
@@ -600,6 +637,49 @@ fn load_pdf(path: &Path) -> Result<Document, String> {
         }
     }
     Ok(doc)
+}
+
+pub fn document_bookmarks(path: &Path) -> Result<Vec<(usize, String)>, String> {
+    let doc = open_structured_pdf(path)?;
+    Ok(pdfcraft_organize::bookmarks(&doc)
+        .into_iter()
+        .filter_map(|bookmark| {
+            let page = bookmark.page?;
+            Some((
+                page + 1,
+                format!(
+                    "{}{}",
+                    "  ".repeat(bookmark.path.len().saturating_sub(1)),
+                    bookmark.title
+                ),
+            ))
+        })
+        .collect())
+}
+
+pub fn search_pages(path: &Path, query: &str) -> Result<Vec<(u32, String)>, String> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Err("Masukkan teks yang ingin dicari.".to_owned());
+    }
+    let doc = load_pdf(path)?;
+    let mut matches = Vec::new();
+    for number in doc.get_pages().keys() {
+        let Ok(text) = doc.extract_text(&[*number]) else {
+            continue;
+        };
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(matched) = normalized.to_lowercase().find(&query) {
+            let snippet: String = normalized
+                .char_indices()
+                .skip_while(|(offset, _)| *offset + 40 < matched)
+                .map(|(_, character)| character)
+                .take(140)
+                .collect();
+            matches.push((*number, snippet));
+        }
+    }
+    Ok(matches)
 }
 
 /// Flattens inheritable attributes (/MediaBox, /CropBox, /Resources, /Rotate) from
@@ -718,90 +798,29 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<String, String> {
         return Err("Pilih minimal 2 file PDF untuk digabungkan.".to_string());
     }
 
-    let mut max_id: u32 = 1;
-    let mut documents_pages: BTreeMap<ObjectId, Object> = BTreeMap::new();
-    let mut documents_objects: BTreeMap<ObjectId, Object> = BTreeMap::new();
-    let mut ordered_page_ids: Vec<ObjectId> = Vec::new();
-    let mut max_version = "1.5".to_string();
-
+    let mut combiner = pdfcraft_organize::Combiner::new();
     for path in inputs {
-        let mut doc = load_pdf(path)?;
-        if doc.version > max_version {
-            max_version = doc.version.clone();
-        }
-        flatten_inherited_page_attrs(&mut doc);
-        doc.renumber_objects_with(max_id);
-        max_id = doc.max_id + 1;
-
-        let pages = doc.get_pages();
-        for (_, page_id) in &pages {
-            ordered_page_ids.push(*page_id);
-            if let Ok(obj) = doc.get_object(*page_id) {
-                documents_pages.insert(*page_id, obj.clone());
-            }
-        }
-
-        for (object_id, object) in doc.objects {
-            if documents_pages.contains_key(&object_id) {
-                continue;
-            }
-            match object.type_name().unwrap_or(b"") {
-                b"Catalog" | b"Pages" | b"Outlines" | b"Outline" => {}
-                _ => {
-                    documents_objects.insert(object_id, object);
-                }
-            }
-        }
+        let doc = open_structured_pdf(path)?;
+        let title = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Dokumen");
+        combiner
+            .add(title, &doc, None)
+            .map_err(|e| format!("Gagal menggabungkan '{}': {e}", path.display()))?;
     }
-
-    if ordered_page_ids.is_empty() {
-        return Err("Tidak ada halaman yang ditemukan pada file PDF yang dipilih.".to_string());
+    let combined = combiner
+        .finish()
+        .map_err(|e| format!("Gagal menggabungkan PDF: {e}"))?;
+    let page_count = pdfcraft_organize::page_count(&combined).map_err(|e| e.to_string())?;
+    if page_count == 0 {
+        return Err("Tidak ada halaman pada file yang dipilih.".to_owned());
     }
-
-    let mut merged = Document::with_version(max_version);
-    for (id, obj) in documents_objects {
-        merged.objects.insert(id, obj);
-    }
-
-    let pages_id = merged.new_object_id();
-    let mut kids: Vec<Object> = Vec::with_capacity(ordered_page_ids.len());
-
-    for page_id in &ordered_page_ids {
-        if let Some(mut page_obj) = documents_pages.remove(page_id) {
-            if let Ok(dict) = page_obj.as_dict_mut() {
-                dict.set("Parent", Object::Reference(pages_id));
-            }
-            merged.objects.insert(*page_id, page_obj);
-            kids.push(Object::Reference(*page_id));
-        }
-    }
-
-    let mut pages_dict = Dictionary::new();
-    pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
-    pages_dict.set("Count", Object::Integer(kids.len() as i64));
-    pages_dict.set("Kids", Object::Array(kids));
-    merged.objects.insert(pages_id, Object::Dictionary(pages_dict));
-
-    let catalog_id = merged.new_object_id();
-    let mut catalog_dict = Dictionary::new();
-    catalog_dict.set("Type", Object::Name(b"Catalog".to_vec()));
-    catalog_dict.set("Pages", Object::Reference(pages_id));
-    merged
-        .objects
-        .insert(catalog_id, Object::Dictionary(catalog_dict));
-
-    merged.trailer.set("Root", Object::Reference(catalog_id));
-    merged.max_id = merged.objects.len() as u32;
-    merged.renumber_objects();
-    merged.compress();
-
-    save_pdf_checked(&mut merged, output)?;
-
+    save_structured_pdf(&combined, output)?;
     Ok(format!(
-        "Berhasil menggabungkan {} file ({} halaman) ke {}",
+        "Berhasil menggabungkan {} file ({page_count} halaman) ke {}",
         inputs.len(),
-        ordered_page_ids.len(),
-        output.display()
+        output.display(),
     ))
 }
 
@@ -811,8 +830,8 @@ pub fn split_pdf(
     mode: &SplitMode,
     output_dir: &Path,
 ) -> Result<(Vec<PathBuf>, String), String> {
-    let base_doc = load_pdf(input)?;
-    let total_pages = base_doc.get_pages().len() as u32;
+    let base_doc = open_structured_pdf(input)?;
+    let total_pages = pdfcraft_organize::page_count(&base_doc).map_err(|e| e.to_string())? as u32;
     if total_pages == 0 {
         return Err("PDF tidak memiliki halaman.".to_string());
     }
@@ -826,7 +845,7 @@ pub fn split_pdf(
             let mut g = Vec::new();
             let mut start = 1;
             while start <= total_pages {
-                let end = (start + n - 1).min(total_pages);
+                let end = start.saturating_add(n - 1).min(total_pages);
                 g.push((start..=end).collect());
                 start = end + 1;
             }
@@ -835,8 +854,7 @@ pub fn split_pdf(
         SplitMode::EveryPage => (1..=total_pages).map(|p| vec![p]).collect(),
     };
 
-    std::fs::create_dir_all(output_dir)
-        .map_err(|e| format!("Gagal membuat folder output: {e}"))?;
+    std::fs::create_dir_all(output_dir).map_err(|e| format!("Gagal membuat folder output: {e}"))?;
 
     let stem = input
         .file_stem()
@@ -845,11 +863,29 @@ pub fn split_pdf(
 
     let mut created_files = Vec::with_capacity(groups.len());
     for (idx, pages) in groups.iter().enumerate() {
-        let mut part_doc = base_doc.clone();
-        rebuild_with_page_order(&mut part_doc, pages)?;
-        part_doc.compress();
+        let zero_based: Vec<_> = pages.iter().map(|&page| (page - 1) as usize).collect();
         let out_path = build_unique_output_path(output_dir, stem, &format!("part{:02}", idx + 1));
-        save_pdf_checked(&mut part_doc, &out_path)?;
+        let part = pdfcraft_organize::extract_pages(&base_doc, &zero_based)
+            .map_err(|e| format!("Gagal membuat bagian {}: {e}", idx + 1))
+            .and_then(|part| save_structured_pdf(&part, &out_path));
+        if let Err(error) = part {
+            let cleanup: Vec<_> = created_files
+                .iter()
+                .filter_map(|path| {
+                    std::fs::remove_file(path)
+                        .err()
+                        .map(|e| format!("{path:?}: {e}"))
+                })
+                .collect();
+            return if cleanup.is_empty() {
+                Err(error)
+            } else {
+                Err(format!(
+                    "{error}. Bagian yang gagal dibersihkan: {}",
+                    cleanup.join(", ")
+                ))
+            };
+        }
         created_files.push(out_path);
     }
 
@@ -1282,6 +1318,21 @@ pub fn add_watermark(
 }
 
 /// 10. Convert images (JPG/PNG/BMP/WebP) into a single PDF.
+pub(crate) fn decode_image(path: &Path) -> Result<image::DynamicImage, String> {
+    validate_input_file_size(path)?;
+    let mut reader = image::ImageReader::open(path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|e| format!("Gagal membuka gambar '{}': {e}", path.display()))?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|e| format!("Gagal memuat gambar '{}': {e}", path.display()))
+}
+
 pub fn images_to_pdf(
     inputs: &[PathBuf],
     page_size: ImagePageSize,
@@ -1297,9 +1348,7 @@ pub fn images_to_pdf(
     let mut page_refs: Vec<Object> = Vec::with_capacity(inputs.len());
 
     for (idx, path) in inputs.iter().enumerate() {
-        validate_input_file_size(path)?;
-        let img = image::open(path)
-            .map_err(|e| format!("Gagal membaca gambar '{}': {e}", path.display()))?;
+        let img = decode_image(path)?;
         let rgb = img.to_rgb8();
         let (img_w, img_h) = rgb.dimensions();
         if img_w == 0 || img_h == 0 {
@@ -1437,8 +1486,7 @@ fn fit_image_in_page(
 
 /// 11. Unlock (decrypt) a password-protected PDF.
 pub fn unlock_pdf(input: &Path, password: &str, output: &Path) -> Result<String, String> {
-    validate_input_file_size(input)?;
-    let mut doc = Document::load(input)
+    let mut doc = Document::load_mem(&read_input(input)?)
         .map_err(|e| format!("Gagal membuka '{}': {e}", input.display()))?;
 
     if !doc.is_encrypted() {
@@ -1462,35 +1510,33 @@ pub fn unlock_pdf(input: &Path, password: &str, output: &Path) -> Result<String,
 
 /// 12. Read PDF info & metadata.
 pub fn get_pdf_info(input: &Path) -> Result<PdfInfo, String> {
-    let file_size = std::fs::metadata(input)
-        .map_err(|e| format!("Gagal membaca file: {e}"))?
-        .len();
-
-    let mut doc = Document::load(input)
-        .map_err(|e| format!("Gagal membuka PDF: {e}"))?;
-
-    let is_encrypted = doc.is_encrypted();
-    if is_encrypted {
+    let bytes = read_input(input)?;
+    let mut doc = Document::load_mem(&bytes).map_err(|e| format!("Gagal membuka PDF: {e}"))?;
+    let encrypted = doc.is_encrypted();
+    if encrypted {
         let _ = doc.decrypt("");
     }
+    Ok(pdf_info(&doc, bytes.len() as u64, encrypted))
+}
 
+fn pdf_info(doc: &Document, file_size: u64, is_encrypted: bool) -> PdfInfo {
     let pages = doc.get_pages();
     let page_count = pages.len();
     let first_page_size_pt = pages.values().next().map(|&pid| {
-        let (_, _, w, h) = get_page_box(&doc, pid);
+        let (_, _, w, h) = get_page_box(doc, pid);
         (w, h)
     });
 
-    let metadata = extract_metadata(&doc);
+    let metadata = extract_metadata(doc);
 
-    Ok(PdfInfo {
+    PdfInfo {
         file_size,
-        version: doc.version,
+        version: doc.version.clone(),
         page_count,
         is_encrypted,
         first_page_size_pt,
         metadata,
-    })
+    }
 }
 
 fn extract_metadata(doc: &Document) -> PdfMetadata {
@@ -1694,6 +1740,183 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn add_document_structure(path: &Path) {
+        use lopdf::dictionary;
+
+        let mut doc = Document::load(path).unwrap();
+        let page = doc.get_pages()[&1];
+        let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+
+        let outlines = doc.new_object_id();
+        let bookmark = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("Tinjauan"),
+            "Parent" => outlines,
+            "Dest" => vec![Object::Reference(page), Object::Name(b"Fit".to_vec())],
+        });
+        doc.objects.insert(
+            outlines,
+            Object::Dictionary(dictionary! {
+                "Type" => "Outlines", "First" => bookmark, "Last" => bookmark, "Count" => 1,
+            }),
+        );
+
+        let widget = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+            "T" => Object::string_literal("nama"),
+            "V" => Object::string_literal("Rafael"),
+            "P" => page,
+            "Rect" => vec![0.into(), 10.into(), 100.into(), 25.into()],
+        });
+        let link = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link",
+            "Rect" => vec![0.into(), 30.into(), 100.into(), 45.into()],
+            "Dest" => Object::string_literal("awal"),
+        });
+        doc.get_dictionary_mut(page).unwrap().set(
+            "Annots",
+            vec![Object::Reference(widget), Object::Reference(link)],
+        );
+
+        let attachment = doc.add_object(Stream::new(
+            dictionary! { "Type" => "EmbeddedFile" },
+            b"lampiran".to_vec(),
+        ));
+        let file = doc.add_object(dictionary! {
+            "Type" => "Filespec",
+            "F" => Object::string_literal("catatan.txt"),
+            "EF" => dictionary! { "F" => attachment },
+        });
+        let catalog = doc.get_dictionary_mut(root).unwrap();
+        catalog.set("Outlines", outlines);
+        catalog.set(
+            "AcroForm",
+            dictionary! { "Fields" => vec![Object::Reference(widget)] },
+        );
+        catalog.set(
+            "Names",
+            dictionary! {
+                "EmbeddedFiles" => dictionary! {
+                    "Names" => vec![Object::string_literal("catatan.txt"), Object::Reference(file)],
+                },
+                "Dests" => dictionary! {
+                    "Names" => vec![
+                        Object::string_literal("awal"),
+                        Object::Dictionary(dictionary! {
+                            "D" => vec![Object::Reference(page), Object::Name(b"Fit".to_vec())],
+                        }),
+                    ],
+                },
+            },
+        );
+        doc.save(path).unwrap();
+    }
+
+    #[test]
+    fn merge_keeps_bookmarks_form_fields_attachments_and_named_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("sumber-a.pdf");
+        let second = dir.path().join("sumber-b.pdf");
+        let output = dir.path().join("gabungan.pdf");
+        for input in [&first, &second] {
+            create_sample_pdf(input, 1, "Sumber").unwrap();
+            add_document_structure(input);
+        }
+        merge_pdfs(&[first, second], &output).unwrap();
+        let bookmarks = document_bookmarks(&output).unwrap();
+        assert_eq!(bookmarks.len(), 4);
+        assert_eq!(bookmarks[1], (1, "  Tinjauan".into()));
+        assert_eq!(bookmarks[3], (2, "  Tinjauan".into()));
+
+        let result = Document::load(output).unwrap();
+        let catalog = result.catalog().unwrap();
+        let resolve = |object: &Object| match object {
+            Object::Reference(id) => result.get_object(*id).unwrap().clone(),
+            other => other.clone(),
+        };
+        let form = resolve(catalog.get(b"AcroForm").unwrap());
+        let fields: Vec<_> = form
+            .as_dict()
+            .unwrap()
+            .get(b"Fields")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| {
+                resolve(field)
+                    .as_dict()
+                    .unwrap()
+                    .get(b"T")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect();
+        assert_eq!(fields.len(), 2);
+        assert_ne!(fields[0], fields[1]);
+
+        let names = resolve(catalog.get(b"Names").unwrap());
+        let attachments = resolve(names.as_dict().unwrap().get(b"EmbeddedFiles").unwrap());
+        assert_eq!(
+            attachments
+                .as_dict()
+                .unwrap()
+                .get(b"Names")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+
+        for page in result.get_pages().into_values() {
+            let annots = resolve(result.get_dictionary(page).unwrap().get(b"Annots").unwrap());
+            let link = annots
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(resolve)
+                .find(|annot| {
+                    annot
+                        .as_dict()
+                        .unwrap()
+                        .get(b"Subtype")
+                        .unwrap()
+                        .as_name()
+                        .unwrap()
+                        == b"Link"
+                })
+                .unwrap();
+            assert_eq!(
+                link.as_dict()
+                    .unwrap()
+                    .get(b"Dest")
+                    .unwrap()
+                    .as_array()
+                    .unwrap()[0]
+                    .as_reference()
+                    .unwrap(),
+                page
+            );
+        }
+    }
+
+    #[test]
+    fn output_accepts_more_than_five_mib_and_never_clobbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.pdf");
+        let size = publish_pdf(&path, |writer| {
+            writer.write_all(b"%PDF-1.7\n")?;
+            writer.set_len(6 * 1024 * 1024)
+        })
+        .unwrap();
+        assert_eq!(size, 6 * 1024 * 1024);
+        assert!(publish_pdf(&path, |writer| writer.write_all(b"%PDF-1.7")).is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn test_remove_extract_reorder_reverse() {
         let dir = temp_test_dir("pages_ops");
@@ -1790,16 +2013,16 @@ mod tests {
     }
 
     #[test]
-    fn test_5mb_limit_and_output_folder_ops() {
+    fn test_input_limit_and_output_folder_ops() {
         let dir = temp_test_dir("limit_and_folder");
 
-        // File exactly 5 MB is allowed
-        let ok_file = dir.join("ok_5mb.bin");
+        // File exactly at the input limit is allowed
+        let ok_file = dir.join("at_limit.bin");
         let f_ok = std::fs::File::create(&ok_file).unwrap();
         f_ok.set_len(MAX_FILE_SIZE_BYTES).unwrap();
         assert!(validate_input_file_size(&ok_file).is_ok());
 
-        // File 5 MB + 1 byte is rejected
+        // A file one byte above the limit is rejected
         let big_file = dir.join("too_big.pdf");
         let f_big = std::fs::File::create(&big_file).unwrap();
         f_big.set_len(MAX_FILE_SIZE_BYTES + 1).unwrap();
@@ -1828,7 +2051,7 @@ mod tests {
         // Page previews & format_page_spec
         let preview_pdf = dir.join("preview.pdf");
         create_sample_pdf(&preview_pdf, 3, "PreviewDoc").unwrap();
-        let previews = get_pdf_page_previews(&preview_pdf).unwrap();
+        let (_, previews) = inspect_pdf(&read_input(&preview_pdf).unwrap()).unwrap();
         assert_eq!(previews.len(), 3);
         assert_eq!(previews[0].page_num, 1);
         assert!(previews[0].snippet.contains("PreviewDoc"));
