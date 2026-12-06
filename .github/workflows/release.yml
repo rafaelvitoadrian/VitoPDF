@@ -17,16 +17,19 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
-  VITOPDF_OCR_MODELS: ${{ runner.temp }}/vitopdf-models
+  VITOPDF_OCR_MODELS: ${{ github.workspace }}/target/ocr-models
 
 jobs:
   build-and-release:
     name: Build & Publish GitHub Release
     runs-on: windows-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Install Rust toolchain (MSVC)
         uses: dtolnay/rust-toolchain@master
@@ -74,7 +77,9 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found" }
           & $signtool.FullName sign /fd SHA256 /f $pfxPath /p $env:CERT_PASS /tr http://timestamp.digicert.com /td SHA256 target/release/vitopdf.exe
+          $signatureResult = $LASTEXITCODE
           Remove-Item $pfxPath -Force
+          if ($signatureResult -ne 0) { throw "Signing failed with exit code $signatureResult" }
 
       - name: Package executable and SHA-256 checksum
         shell: pwsh
