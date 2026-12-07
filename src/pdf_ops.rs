@@ -20,14 +20,7 @@ pub struct OutputFileItem {
 
 /// Mengembalikan folder penyimpanan tunggal (`vitopdf_output`) di sebelah file `.exe`.
 pub fn default_output_dir() -> PathBuf {
-    let base = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("vitopdf_output");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+    crate::settings::portable_base().join("vitopdf_output")
 }
 
 /// Membuat path file unik di dalam `output_dir` agar tidak menimpa hasil sebelumnya.
@@ -1682,7 +1675,7 @@ pub fn create_sample_pdf(path: &Path, num_pages: u32, prefix: &str) -> Result<()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1740,7 +1733,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn add_document_structure(path: &Path) {
+    pub(crate) fn add_document_structure(path: &Path) {
         use lopdf::dictionary;
 
         let mut doc = Document::load(path).unwrap();

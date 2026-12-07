@@ -2,9 +2,12 @@
 
 mod app;
 mod cli;
+mod edit_session;
+mod editor;
 mod pdf_ops;
 mod preview;
 mod reader;
+mod settings;
 mod workbench;
 
 use eframe::egui;

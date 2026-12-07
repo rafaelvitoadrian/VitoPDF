@@ -9,7 +9,7 @@ on:
       tag:
         description: "Versi tag rilis (contoh: v0.1.0)"
         required: true
-        default: "v0.2.0"
+        default: "v0.3.0"
 
 permissions:
   contents: write
@@ -43,7 +43,7 @@ jobs:
         run: python scripts/fetch-ocr-models.py "$env:VITOPDF_OCR_MODELS"
 
       - name: Run unit tests
-        run: cargo test --locked
+        run: cargo test --release --locked
 
       - name: Build optimized single-exe
         run: cargo build --release --locked
@@ -60,6 +60,43 @@ jobs:
           $process = Start-Process -FilePath $executable -WorkingDirectory $directory -ArgumentList "--cli render `"$fixture`" `"$target`" 1" -Wait -PassThru
           if ($process.ExitCode -ne 0 -or -not (Test-Path $target)) {
             throw "Standalone EXE smoke test failed with exit code $($process.ExitCode)"
+          }
+
+      - name: Measure Windows GUI idle
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'vitopdf-portable-smoke'
+          $executable = Join-Path $directory 'vitopdf.exe'
+          $fixture = Join-Path "$PWD" 'contoh_pdf/contoh_1.pdf'
+          foreach ($mode in @('Beranda', 'Edit PDF')) {
+            $start = @{ FilePath = $executable; WorkingDirectory = $directory; PassThru = $true }
+            if ($mode -eq 'Edit PDF') {
+              $start.ArgumentList = "--edit `"$fixture`""
+            }
+            $process = Start-Process @start
+            try {
+              Start-Sleep -Seconds 8
+              $process.Refresh()
+              if ($process.HasExited -or $process.MainWindowHandle -eq 0) {
+                Write-Warning "Runner tidak memiliki jendela GUI yang dapat diukur: $mode"
+                continue
+              }
+              $cpuStart = $process.TotalProcessorTime.TotalSeconds
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              $rss = @(foreach ($sample in 1..20) {
+                Start-Sleep -Seconds 1
+                $process.Refresh()
+                $process.WorkingSet64 / 1MB
+              }) | Sort-Object
+              $process.Refresh()
+              $cpu = 100 * ($process.TotalProcessorTime.TotalSeconds - $cpuStart) / $clock.Elapsed.TotalSeconds
+              $median = ($rss[9] + $rss[10]) / 2
+              Write-Output ('Idle {0} | RAM median {1:F1} MiB | CPU {2:F2}% (one logical core)' -f $mode,$median,$cpu)
+            }
+            finally {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id }
+            }
           }
 
       - name: Sign Windows executable (if certificate secrets configured)

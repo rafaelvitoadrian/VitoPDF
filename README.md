@@ -2,7 +2,7 @@
 
 Studio PDF desktop **100% offline** yang dibangun dengan **Rust** (`eframe` / `egui` + `lopdf`), dikemas menjadi satu file eksekusi tunggal (`vitopdf.exe`) tanpa instalasi dan tanpa koneksi internet.
 
-Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke satu folder terkelola (`vitopdf_output/`) dengan batas masukan **256 MiB per file**. Hasil boleh melebihi ukuran tersebut.
+Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke folder hasil yang dapat dipilih (bawaan `vitopdf_output/`) dengan batas masukan **256 MiB per file**. Hasil boleh melebihi ukuran tersebut.
 
 ---
 
@@ -14,6 +14,23 @@ Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak p
 
 ![Beranda VitoPDF Mode Gelap](docs/screenshots/beranda-dark.png)
 
+### Mode Edit PDF
+
+Klik **Edit PDF** di beranda, lalu buka atau seret PDF ke editor. Alat ada di kiri, halaman asli di tengah, dan properti di kanan. Di jendela sempit, panel alat dan properti bisa dilipat.
+
+- **Edit teks** memilih paragraf dari halaman atau daftar. **Tambah teks** menempatkan teks baru pada titik yang dipilih.
+- **Komentar** menambah atau menghapus catatan. **Isi formulir** mengubah nilai field interaktif yang dapat diedit.
+- **Atur halaman** memutar, menggeser, menghapus, atau menyisipkan halaman kosong maupun halaman dari PDF lain. Gunakan **Urungkan** dan **Ulangi** untuk meninjau perubahan.
+
+![Mode Edit PDF dengan alat, halaman, dan properti](docs/screenshots/edit-pdf.png)
+
+<details>
+<summary>Tampilan editor di jendela sempit</summary>
+
+![Mode Edit PDF pada lebar 412 piksel](docs/screenshots/edit-pdf-compact.png)
+
+</details>
+
 ### Workspace Alat & Pratinjau Langsung
 
 Lihat thumbnail halaman asli serta simulasi urutan, rotasi, penomoran, dan watermark. Pilih **Buka pembaca PDF** untuk melihat halaman lain, memperbesar, mencari teks, dan melompat lewat bookmark. Aplikasi membaca dokumen dan merender thumbnail di latar belakang.
@@ -22,9 +39,24 @@ Lihat thumbnail halaman asli serta simulasi urutan, rotasi, penomoran, dan water
 
 ### Folder Output Terkelola
 
-Semua hasil proses disimpan di satu folder `vitopdf_output/` dengan fitur buka langsung, buka di Explorer, hapus satuan, dan hapus semua (konfirmasi 2 langkah).
+**Simpan salinan** membuat nama unik di folder hasil. **Simpan sebagai…** menentukan nama dan lokasi untuk satu file. Untuk mengganti lokasi bawaan, buka **Hasil → Atur folder…** dari beranda atau **Folder hasil** dari editor. Pengaturan tersimpan di `vitopdf-settings.json` di sebelah EXE ketika diubah. Folder di bawah direktori EXE disimpan sebagai path relatif agar tetap bisa dipindahkan bersama aplikasi.
 
-![Halaman Folder Output VitoPDF](docs/screenshots/folder-output.png)
+Aksi hapus di daftar hasil tersedia untuk folder bawaan. Folder pilihan dapat dibuka untuk meninjau file yang sudah ada.
+
+![Folder dan pengaturan hasil](docs/screenshots/folder-output.png)
+
+---
+
+## Penggunaan sumber daya saat idle
+
+Diukur pada build rilis `v0.3.0` di Linux x64 dengan Xvfb dan renderer perangkat lunak, pada ukuran jendela 1200 × 780. Pengukuran berlangsung 20 detik setelah tampilan stabil. RAM adalah median RSS proses dari 20 sampel, dan CPU adalah rata-rata relatif terhadap satu inti logis.
+
+| Kondisi idle | RAM | CPU |
+|---|---:|---:|
+| Beranda tanpa dokumen | 94,1 MiB | 0,00% |
+| Edit PDF dengan PDF dua halaman terbuka | 115,6 MiB | 0,05% |
+
+Pengukuran dilakukan tanpa menjalankan OCR. Editor merender satu halaman per permintaan dan menjalankan pekerjaan PDF di latar belakang.
 
 ---
 
@@ -50,7 +82,7 @@ Semua hasil proses disimpan di satu folder `vitopdf_output/` dengan fitur buka l
 ## Keamanan & Arsitektur
 
 - **100% Offline**: Tidak ada panggilan jaringan, telemetri, atau unggahan dokumen ke server eksternal.
-- **File Asli Tidak Diubah**: Semua operasi membaca file sumber sebagai *read-only* dan menulis file baru ke `vitopdf_output/`.
+- **File Asli Tidak Diubah**: Semua operasi membaca file sumber sebagai *read-only* dan menulis salinan baru ke folder hasil atau lokasi pilihan.
 - **Penyimpanan Atomik**: Hasil ditulis ke file sementara di folder tujuan dan dipublikasikan tanpa menimpa file yang sudah ada. Hasil gabung dan pisah dibuka ulang untuk memeriksa jumlah halaman.
 - **Keutuhan dokumen**. Gabung membawa bookmark, field formulir, lampiran tingkat dokumen, serta tujuan tautan internal. Pisah mempertahankan bookmark untuk halaman yang ikut disalin.
 - **Batas masukan 256 MiB**. Batas ini menjaga penggunaan memori saat membuka dokumen. Hasil dapat lebih besar. File yang akan dibuka kembali sebagai masukan tetap mengikuti batas masukan.
@@ -59,7 +91,7 @@ Semua hasil proses disimpan di satu folder `vitopdf_output/` dengan fitur buka l
 
 Di panel **Pratinjau**, buka **Alat dokumen**, pilih file, lalu pilih **Buat PDF yang bisa dicari (OCR)**. EXE rilis sudah menyertakan model OCR untuk teks Latin. Dokumen asli tetap disimpan terpisah.
 
-**Jalankan skrip PDF** menerima prosedur JSON untuk menyisipkan halaman, membatalkan dan mengulangi perubahan, mengisi formulir, menambah komentar, meredaksi isi, menerapkan password dan izin, serta menandatangani dokumen dengan identitas digital. Aplikasi menyimpan hasilnya di folder `vitopdf_output/`.
+**Jalankan skrip PDF** menerima prosedur JSON untuk menyisipkan halaman, membatalkan dan mengulangi perubahan, mengisi formulir, menambah komentar, meredaksi isi, menerapkan password dan izin, serta menandatangani dokumen dengan identitas digital. Aplikasi menyimpan hasilnya di folder hasil yang dikonfigurasi.
 
 Contoh prosedur yang menyisipkan satu halaman kosong sebagai halaman kedua.
 
@@ -74,6 +106,7 @@ Contoh prosedur yang menyisipkan satu halaman kosong sebagai halaman kedua.
 ## CLI dari EXE yang sama
 
 ```powershell
+.\vitopdf-windows-x64.exe --edit laporan.pdf
 .\vitopdf-windows-x64.exe --cli info laporan.pdf
 .\vitopdf-windows-x64.exe --cli merge gabungan.pdf laporan.pdf lampiran.pdf
 .\vitopdf-windows-x64.exe --cli render laporan.pdf halaman-1.png 1
@@ -127,8 +160,8 @@ GitHub Actions menjalankan uji unit di Windows dan validasi independen qpdf di L
 - **Release** ([.github/workflows/release.yml](.github/workflows/release.yml)): berjalan otomatis saat Anda mendorong tag versi `v*` (atau dijalankan manual lewat tab *Actions*):
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Workflow akan membangun `vitopdf-windows-x64.exe`, membuat checksum `SHA256SUMS.txt`, dan mempublikasikan halaman **GitHub Release** secara otomatis.

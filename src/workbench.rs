@@ -48,7 +48,7 @@ pub fn catalogue() -> Result<String, String> {
     serde_json::to_string_pretty(&list).map_err(|error| error.to_string())
 }
 
-fn call(engine: &mut Automation, tool: &str, args: &Value) -> Result<Value, String> {
+pub(crate) fn call(engine: &mut Automation, tool: &str, args: &Value) -> Result<Value, String> {
     let parts = engine
         .call(tool, args)
         .map_err(|e| format!("{tool}: {e}"))?;

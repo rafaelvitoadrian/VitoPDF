@@ -368,6 +368,8 @@ pub struct VitoPdfApp {
     active_tool: Option<Tool>,
     show_output_folder: bool,
     output_dir: PathBuf,
+    output_settings: bool,
+    output_settings_error: Option<String>,
     output_files: Vec<OutputFileItem>,
     output_folder_msg: Option<String>,
     confirm_clear_all: bool,
@@ -375,6 +377,7 @@ pub struct VitoPdfApp {
     status: JobStatus,
     worker_rx: Option<Receiver<WorkerResult>>,
     reader: Option<crate::reader::Reader>,
+    editor: Option<crate::editor::Editor>,
 
     // Tool-specific options
     split_choice: SplitModeChoice,
@@ -402,13 +405,15 @@ pub struct VitoPdfApp {
 
 impl Default for VitoPdfApp {
     fn default() -> Self {
-        let output_dir = pdf_ops::default_output_dir();
+        let output_dir = crate::settings::load_output_dir(&crate::settings::portable_base());
         let output_files = pdf_ops::list_output_files(&output_dir);
         Self {
             dark_mode: false,
             active_tool: None,
             show_output_folder: false,
             output_dir,
+            output_settings: false,
+            output_settings_error: None,
             output_files,
             output_folder_msg: None,
             confirm_clear_all: false,
@@ -416,6 +421,7 @@ impl Default for VitoPdfApp {
             status: JobStatus::Idle,
             worker_rx: None,
             reader: None,
+            editor: None,
 
             split_choice: SplitModeChoice::ByRanges,
             split_ranges: "1-2, 3-end".to_string(),
@@ -454,9 +460,11 @@ impl VitoPdfApp {
     fn apply_cli_args(&mut self, ctx: &egui::Context) {
         let mut args = std::env::args().skip(1);
         let mut initial_files = Vec::new();
+        let mut edit = false;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--dark" => self.dark_mode = true,
+                "--edit" => edit = true,
                 "--output" => self.open_output_folder_view(),
                 "--tool" => {
                     if let Some(name) = args.next() {
@@ -473,6 +481,13 @@ impl VitoPdfApp {
                 }
                 _ => {}
             }
+        }
+        if edit {
+            self.editor = Some(crate::editor::Editor::new(
+                ctx,
+                initial_files.into_iter().next(),
+            ));
+            return;
         }
         if !initial_files.is_empty() {
             if self.active_tool.is_none() {
@@ -591,6 +606,62 @@ impl VitoPdfApp {
         self.files.clear();
         self.status = JobStatus::Idle;
         self.info_loaded = None;
+    }
+
+    fn is_managed_output(&self) -> bool {
+        self.output_dir == pdf_ops::default_output_dir()
+    }
+
+    fn render_output_settings(&mut self, ctx: &egui::Context) {
+        if !self.output_settings {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::new("output_settings")).show(ctx, |ui| {
+            ui.heading("Folder hasil");
+            ui.add(egui::Label::new(self.output_dir.display().to_string()).wrap());
+            ui.weak("Folder ini dipakai untuk hasil alat PDF dan tombol Simpan salinan.");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Pilih folder…").clicked()
+                    && let Some(folder) = rfd::FileDialog::new()
+                        .set_directory(&self.output_dir)
+                        .pick_folder()
+                {
+                    let base = crate::settings::portable_base();
+                    match crate::settings::save_output_dir(&base, &folder) {
+                        Ok(()) => {
+                            self.output_dir = crate::settings::load_output_dir(&base);
+                            self.output_settings_error = None;
+                            self.confirm_clear_all = false;
+                            self.output_folder_msg = None;
+                            self.refresh_output_files();
+                        }
+                        Err(error) => self.output_settings_error = Some(error),
+                    }
+                }
+                if ui.button("Gunakan folder bawaan").clicked() {
+                    let base = crate::settings::portable_base();
+                    match crate::settings::reset_output_dir(&base) {
+                        Ok(()) => {
+                            self.output_dir = pdf_ops::default_output_dir();
+                            self.output_settings_error = None;
+                            self.confirm_clear_all = false;
+                            self.output_folder_msg = None;
+                            self.refresh_output_files();
+                        }
+                        Err(error) => self.output_settings_error = Some(error),
+                    }
+                }
+                if ui.button("Selesai").clicked() {
+                    self.output_settings = false;
+                }
+            });
+            if let Some(error) = &self.output_settings_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+        });
+        if modal.should_close() {
+            self.output_settings = false;
+        }
     }
 
     fn refresh_output_files(&mut self) {
@@ -1075,6 +1146,18 @@ impl VitoPdfApp {
 impl eframe::App for VitoPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker();
+        if let Some(editor) = &mut self.editor {
+            match editor.show(ctx, &self.output_dir, self.dark_mode) {
+                Some(crate::editor::EditorAction::Home) => {
+                    self.editor = None;
+                    self.refresh_output_files();
+                }
+                Some(crate::editor::EditorAction::OutputSettings) => self.output_settings = true,
+                None => {}
+            }
+            self.render_output_settings(ctx);
+            return;
+        }
         self.handle_dropped_files(ctx);
 
         let p = self.palette();
@@ -1165,6 +1248,7 @@ impl eframe::App for VitoPdfApp {
             self.reader = None;
         }
 
+        self.render_output_settings(ctx);
         let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if is_hovering_files && self.active_tool.is_some() && !self.show_output_folder {
             let screen = ctx.screen_rect();
@@ -1247,6 +1331,21 @@ impl VitoPdfApp {
                     intro(ui);
                 }
             });
+
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            let edit = egui::Button::new(rt_bold("Edit PDF", 14.0, p.on_primary_btn))
+                .fill(p.primary_btn)
+                .min_size(Vec2::new(124.0, 38.0));
+            if ui.add(edit).clicked() {
+                self.editor = Some(crate::editor::Editor::new(ui.ctx(), None));
+            }
+            ui.label(rt_body(
+                "Edit teks, halaman, komentar, dan formulir.",
+                13.0,
+                p.on_surface_variant,
+            ));
+        });
 
         ui.add_space(22.0);
         ui.label(rt_bold("Alat PDF", 21.0, p.on_surface));
@@ -2938,14 +3037,16 @@ impl VitoPdfApp {
     fn render_output_folder_view(&mut self, ui: &mut egui::Ui) {
         let p = self.palette();
         let dark = self.dark_mode;
+        let managed = self.is_managed_output();
         let count = self.output_files.len();
         let total_bytes = self.output_files.iter().map(|file| file.size_bytes).sum();
 
         ui.label(rt_bold("Folder hasil", 28.0, p.on_surface));
         ui.label(rt_body(
             format!(
-                "{count} PDF · {} · vitopdf_output/",
-                pdf_ops::format_bytes(total_bytes)
+                "{count} PDF · {} · {}",
+                pdf_ops::format_bytes(total_bytes),
+                self.output_dir.display()
             ),
             13.0,
             p.on_surface_variant,
@@ -2953,8 +3054,16 @@ impl VitoPdfApp {
         ui.add_space(6.0);
 
         ui.horizontal_wrapped(|ui| {
+            if ui.button("Atur folder…").clicked() {
+                self.output_settings = true;
+            }
             if ui.button("Buka folder").clicked() {
-                open_in_os(&self.output_dir);
+                match std::fs::create_dir_all(&self.output_dir) {
+                    Ok(()) => open_in_os(&self.output_dir),
+                    Err(error) => {
+                        self.output_folder_msg = Some(format!("Gagal membuka folder: {error}"))
+                    }
+                }
             }
             if ui.button("Muat ulang").clicked() {
                 self.refresh_output_files();
@@ -2963,7 +3072,7 @@ impl VitoPdfApp {
             }
             if ui
                 .add_enabled(
-                    count > 0 && !self.confirm_clear_all,
+                    managed && count > 0 && !self.confirm_clear_all,
                     egui::Button::new("Hapus semua"),
                 )
                 .clicked()
@@ -3037,12 +3146,13 @@ impl VitoPdfApp {
                     if ui.button("Buka").clicked() {
                         open_in_os(&file.path);
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(rt_semibold("Hapus", 13.0, p.on_error_container))
-                                .fill(p.error_container),
-                        )
-                        .clicked()
+                    if managed
+                        && ui
+                            .add(
+                                egui::Button::new(rt_semibold("Hapus", 13.0, p.on_error_container))
+                                    .fill(p.error_container),
+                            )
+                            .clicked()
                     {
                         *delete = Some(file.path.clone());
                     }
