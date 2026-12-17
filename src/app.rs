@@ -1,3 +1,4 @@
+mod home;
 use crate::pdf_ops::{
     self, ImagePageSize, MAX_FILE_SIZE_BYTES, OutputFileItem, PageNumberFormat, PageNumberOptions,
     PagePreview, PdfInfo, PdfMetadata, Position, SplitMode, WatermarkOptions, WatermarkPlacement,
@@ -20,21 +21,21 @@ const SOURCE_PALETTE: [Color32; 6] = [
 ];
 
 #[derive(Clone, Copy)]
-struct ThemePalette {
-    primary: Color32,
-    primary_btn: Color32,
-    on_primary_btn: Color32,
+pub(crate) struct ThemePalette {
+    pub(crate) primary: Color32,
+    pub(crate) primary_btn: Color32,
+    pub(crate) on_primary_btn: Color32,
     secondary: Color32,
     on_secondary: Color32,
     secondary_container: Color32,
     on_secondary_container: Color32,
     surface: Color32,
-    surface_container_lowest: Color32,
+    pub(crate) surface_container_lowest: Color32,
     surface_container_low: Color32,
-    surface_container: Color32,
+    pub(crate) surface_container: Color32,
     surface_container_high: Color32,
-    on_surface: Color32,
-    on_surface_variant: Color32,
+    pub(crate) on_surface: Color32,
+    pub(crate) on_surface_variant: Color32,
     outline: Color32,
     outline_variant: Color32,
     error_container: Color32,
@@ -42,7 +43,7 @@ struct ThemePalette {
 }
 
 impl ThemePalette {
-    fn from_dark(dark: bool) -> Self {
+    pub(crate) fn from_dark(dark: bool) -> Self {
         if dark {
             Self {
                 primary: Color32::from_rgb(240, 82, 77),
@@ -364,6 +365,9 @@ enum SplitModeChoice {
 }
 
 pub struct VitoPdfApp {
+    updates: crate::update::Updates,
+    recent: Vec<PathBuf>,
+    search: String,
     dark_mode: bool,
     active_tool: Option<Tool>,
     show_output_folder: bool,
@@ -378,6 +382,7 @@ pub struct VitoPdfApp {
     worker_rx: Option<Receiver<WorkerResult>>,
     reader: Option<crate::reader::Reader>,
     editor: Option<crate::editor::Editor>,
+    other_tabs: Vec<crate::editor::Editor>,
 
     // Tool-specific options
     split_choice: SplitModeChoice,
@@ -408,6 +413,9 @@ impl Default for VitoPdfApp {
         let output_dir = crate::settings::load_output_dir(&crate::settings::portable_base());
         let output_files = pdf_ops::list_output_files(&output_dir);
         Self {
+            updates: Default::default(),
+            recent: vec![],
+            search: String::new(),
             dark_mode: false,
             active_tool: None,
             show_output_folder: false,
@@ -422,6 +430,7 @@ impl Default for VitoPdfApp {
             worker_rx: None,
             reader: None,
             editor: None,
+            other_tabs: vec![],
 
             split_choice: SplitModeChoice::ByRanges,
             split_ranges: "1-2, 3-end".to_string(),
@@ -482,7 +491,13 @@ impl VitoPdfApp {
                 _ => {}
             }
         }
-        if edit {
+        if edit
+            || (initial_files.len() == 1
+                && self.active_tool.is_none()
+                && initial_files[0]
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("pdf")))
+        {
             self.editor = Some(crate::editor::Editor::new(
                 ctx,
                 initial_files.into_iter().next(),
@@ -560,26 +575,21 @@ impl VitoPdfApp {
             style.spacing.button_padding = Vec2::new(12.0, 6.0);
             style.spacing.item_spacing = Vec2::new(8.0, 8.0);
             style.spacing.interact_size.y = 30.0;
-            style.text_styles.insert(
-                egui::TextStyle::Heading,
-                font_bold(19.0),
-            );
-            style.text_styles.insert(
-                egui::TextStyle::Body,
-                FontId::proportional(13.5),
-            );
-            style.text_styles.insert(
-                egui::TextStyle::Button,
-                font_semibold(13.0),
-            );
-            style.text_styles.insert(
-                egui::TextStyle::Small,
-                FontId::proportional(11.5),
-            );
-            style.text_styles.insert(
-                egui::TextStyle::Monospace,
-                FontId::monospace(12.0),
-            );
+            style
+                .text_styles
+                .insert(egui::TextStyle::Heading, font_bold(19.0));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Body, FontId::proportional(13.5));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Button, font_semibold(13.0));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Small, FontId::proportional(11.5));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Monospace, FontId::monospace(12.0));
         });
     }
 
@@ -1146,10 +1156,40 @@ impl VitoPdfApp {
 impl eframe::App for VitoPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker();
+        self.updates.show(ctx);
         if let Some(editor) = &mut self.editor {
-            match editor.show(ctx, &self.output_dir, self.dark_mode) {
+            if let Some(path) = editor.source()
+                && self.recent.first() != Some(path)
+            {
+                self.recent.retain(|p| p != path);
+                self.recent.insert(0, path.clone());
+                self.recent.truncate(10);
+            }
+            match editor.show(
+                ctx,
+                &self.output_dir,
+                self.dark_mode,
+                &mut self.updates,
+                &self.other_tabs,
+            ) {
+                Some(crate::editor::EditorAction::NewTab(path)) => {
+                    let next = crate::editor::Editor::new(ctx, Some(path));
+                    self.other_tabs.push(std::mem::replace(editor, next));
+                }
+                Some(crate::editor::EditorAction::Switch(index)) => {
+                    std::mem::swap(editor, &mut self.other_tabs[index]);
+                }
+                Some(crate::editor::EditorAction::CloseTab) => {
+                    self.editor = self.other_tabs.pop();
+                    self.refresh_output_files();
+                }
+                Some(crate::editor::EditorAction::Theme) => {
+                    self.dark_mode = !self.dark_mode;
+                    self.apply_theme(ctx);
+                }
                 Some(crate::editor::EditorAction::Home) => {
                     self.editor = None;
+                    self.other_tabs.clear();
                     self.refresh_output_files();
                 }
                 Some(crate::editor::EditorAction::OutputSettings) => self.output_settings = true,
@@ -1176,6 +1216,8 @@ impl eframe::App for VitoPdfApp {
                 page_layout(ui, 10, |ui| {
                     ui.horizontal(|ui| {
                         let show_label = ui.available_width() >= 540.0;
+                        ui.spacing_mut().button_padding.x = 6.;
+                        ui.spacing_mut().item_spacing.x = 5.;
                         if self.show_output_folder || self.active_tool.is_some() {
                             if ui
                                 .add_enabled(
@@ -1193,10 +1235,10 @@ impl eframe::App for VitoPdfApp {
                             }
                         } else {
                             let (mark, _) =
-                                ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::hover());
+                                ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
                             ui.painter().rect_filled(mark, 7, p.primary_btn);
                             draw_doc_icon(ui.painter(), mark.shrink(1.0), Color32::WHITE);
-                            ui.label(rt_bold("VitoPDF", 21.0, p.on_surface));
+                            ui.label(rt_bold("VitoPDF", 17.0, p.on_surface));
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1204,6 +1246,7 @@ impl eframe::App for VitoPdfApp {
                                 self.dark_mode = !self.dark_mode;
                                 self.apply_theme(ctx);
                             }
+                            self.updates.button(ui);
                             if !self.show_output_folder
                                 && ui
                                     .add_enabled(
@@ -1223,6 +1266,18 @@ impl eframe::App for VitoPdfApp {
                 });
             });
 
+        if self.active_tool.is_none() && !self.show_output_folder {
+            self.home_bar(ctx);
+            if let Some(path) = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+            }) {
+                self.open_document(ctx, path);
+            }
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.surface))
             .show(ctx, |ui| {
@@ -1250,7 +1305,7 @@ impl eframe::App for VitoPdfApp {
 
         self.render_output_settings(ctx);
         let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if is_hovering_files && self.active_tool.is_some() && !self.show_output_folder {
+        if is_hovering_files && !self.show_output_folder {
             let screen = ctx.screen_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
@@ -1284,155 +1339,6 @@ impl eframe::App for VitoPdfApp {
 }
 
 impl VitoPdfApp {
-    fn render_home_grid(&mut self, ui: &mut egui::Ui) {
-        let p = self.palette();
-        let width = ui.available_width();
-
-        egui::Frame::new()
-            .fill(Color32::from_rgb(45, 29, 32))
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(egui::Margin::same(if width >= 600.0 { 28 } else { 18 }))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let intro = |ui: &mut egui::Ui| {
-                    ui.label(rt_bold(
-                        "Studio PDF\nuntuk kerja offline",
-                        if width >= 600.0 {
-                            39.0
-                        } else if width >= 370.0 {
-                            30.0
-                        } else {
-                            26.0
-                        },
-                        Color32::from_rgb(255, 245, 234),
-                    ));
-                    ui.add_space(5.0);
-                    ui.label(rt_body(
-                        "Olah dokumen di perangkat Anda. Hasil disimpan terpisah dari file asli.",
-                        14.0,
-                        Color32::from_rgb(231, 204, 198),
-                    ));
-                };
-
-                if width >= 640.0 {
-                    let text_width = ui.available_width() - 228.0;
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(text_width, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            intro,
-                        );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            draw_document_stack,
-                        );
-                    });
-                } else {
-                    intro(ui);
-                }
-            });
-
-        ui.add_space(12.0);
-        ui.horizontal_wrapped(|ui| {
-            let edit = egui::Button::new(rt_bold("Edit PDF", 14.0, p.on_primary_btn))
-                .fill(p.primary_btn)
-                .min_size(Vec2::new(124.0, 38.0));
-            if ui.add(edit).clicked() {
-                self.editor = Some(crate::editor::Editor::new(ui.ctx(), None));
-            }
-            ui.label(rt_body(
-                "Edit teks, halaman, komentar, dan formulir.",
-                13.0,
-                p.on_surface_variant,
-            ));
-        });
-
-        ui.add_space(22.0);
-        ui.label(rt_bold("Alat PDF", 21.0, p.on_surface));
-        ui.add_space(4.0);
-
-        let cols = if width >= 950.0 {
-            4
-        } else if width >= 710.0 {
-            3
-        } else if width >= 480.0 {
-            2
-        } else {
-            1
-        };
-        let gap = 10.0;
-        let card_width = (width - gap * (cols - 1) as f32) / cols as f32;
-        let mut chosen = None;
-        egui::Grid::new("tools_grid")
-            .spacing(Vec2::splat(gap))
-            .show(ui, |ui| {
-                for (idx, tool) in Tool::ALL.into_iter().enumerate() {
-                    let text_width = card_width - 74.0;
-                    let title = ui.painter().layout(
-                        tool.title().into(),
-                        font_bold(15.5),
-                        p.on_surface,
-                        text_width,
-                    );
-                    let description = ui.painter().layout(
-                        tool.description().into(),
-                        FontId::proportional(13.0),
-                        p.on_surface_variant,
-                        text_width,
-                    );
-                    let height = (title.size().y + description.size().y + 30.0).max(92.0);
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::new(card_width, height), egui::Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tool.title())
-                    });
-                    let accent = tool.display_accent(self.dark_mode);
-                    let highlighted = response.hovered() || response.has_focus();
-                    ui.painter().rect(
-                        rect,
-                        CornerRadius::same(10),
-                        if highlighted {
-                            p.surface_container
-                        } else {
-                            p.surface_container_lowest
-                        },
-                        Stroke::new(
-                            1.0_f32,
-                            if highlighted {
-                                accent
-                            } else {
-                                p.outline_variant
-                            },
-                        ),
-                        egui::StrokeKind::Inside,
-                    );
-
-                    let icon = Rect::from_min_size(rect.min + Vec2::splat(14.0), Vec2::splat(38.0));
-                    ui.painter()
-                        .rect_filled(icon, 8, accent.gamma_multiply(0.14));
-                    draw_tool_icon(ui.painter(), icon, tool, accent);
-                    let text = rect.min + Vec2::new(62.0, 13.0);
-                    let desc_pos = text + Vec2::new(0.0, title.size().y + 4.0);
-                    ui.painter().galley(text, title, p.on_surface);
-                    ui.painter()
-                        .galley(desc_pos, description, p.on_surface_variant);
-
-                    if response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        chosen = Some(tool);
-                    }
-                    if (idx + 1) % cols == 0 {
-                        ui.end_row();
-                    }
-                }
-            });
-        if let Some(tool) = chosen {
-            self.select_tool(tool);
-        }
-    }
-
     fn render_tool_workspace(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tool: Tool) {
         let p = self.palette();
         let width = ui.available_width();
@@ -2385,8 +2291,7 @@ impl VitoPdfApp {
         ui.vertical_centered(|ui| {
             let page_w = 230.0;
             let page_h = 310.0;
-            let (rect, _) =
-                ui.allocate_exact_size(Vec2::new(page_w, page_h), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(page_w, page_h), egui::Sense::hover());
             let painter = ui.painter();
 
             painter.rect(
@@ -2436,11 +2341,8 @@ impl VitoPdfApp {
             };
 
             let font_px = (self.watermark_opts.font_size * 0.45).clamp(11.0, 42.0);
-            let galley = painter.layout_no_wrap(
-                text.to_string(),
-                FontId::proportional(font_px),
-                wm_color,
-            );
+            let galley =
+                painter.layout_no_wrap(text.to_string(), FontId::proportional(font_px), wm_color);
             let angle_rad = if self.watermark_opts.placement == WatermarkPlacement::CenterDiagonal {
                 -self.watermark_opts.angle_deg.to_radians()
             } else {
@@ -2535,11 +2437,7 @@ impl VitoPdfApp {
     fn preview_unlock(&self, ui: &mut egui::Ui) {
         let entry = &self.files[0];
         let locked = entry.is_encrypted;
-        let badge_color = if locked {
-            BRAND_RED
-        } else {
-            SAFE_GREEN
-        };
+        let badge_color = if locked { BRAND_RED } else { SAFE_GREEN };
         pill_badge(
             ui,
             if locked {
@@ -3578,57 +3476,6 @@ fn page_layout(ui: &mut egui::Ui, vertical_padding: i8, contents: impl FnOnce(&m
         });
 }
 
-fn draw_document_stack(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(196.0, 132.0), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    let center = rect.center();
-    let coral = Color32::from_rgb(235, 130, 117);
-    let paper = Color32::from_rgb(255, 239, 224);
-
-    for (offset, angle, fill) in [
-        (Vec2::new(-24.0, 0.0), -0.29, Color32::from_rgb(126, 74, 73)),
-        (Vec2::new(23.0, -3.0), 0.26, coral),
-    ] {
-        let rotation = egui::emath::Rot2::from_angle(angle);
-        let corners = [
-            Vec2::new(-36.0, -49.0),
-            Vec2::new(36.0, -49.0),
-            Vec2::new(36.0, 49.0),
-            Vec2::new(-36.0, 49.0),
-        ];
-        painter.add(egui::Shape::convex_polygon(
-            corners
-                .into_iter()
-                .map(|point| center + offset + rotation * point)
-                .collect(),
-            fill,
-            Stroke::NONE,
-        ));
-    }
-
-    let front = Rect::from_center_size(center, Vec2::new(77.0, 108.0));
-    painter.rect_filled(
-        front.translate(Vec2::new(0.0, 4.0)),
-        4,
-        Color32::from_black_alpha(40),
-    );
-    painter.rect_filled(front, 4, paper);
-    painter.text(
-        front.left_top() + Vec2::new(12.0, 18.0),
-        egui::Align2::LEFT_TOP,
-        "PDF",
-        font_bold(22.0),
-        Color32::from_rgb(126, 56, 52),
-    );
-    for (y, length) in [(57.0, 52.0), (69.0, 45.0), (81.0, 33.0)] {
-        let start = front.left_top() + Vec2::new(12.0, y);
-        painter.line_segment(
-            [start, start + Vec2::new(length, 0.0)],
-            Stroke::new(2.0_f32, Color32::from_rgb(190, 143, 131)),
-        );
-    }
-}
-
 fn pill_badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
     egui::Frame::new()
         .fill(bg)
@@ -3637,7 +3484,7 @@ fn pill_badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
         .show(ui, |ui| ui.label(rt_semibold(text, 11.5, fg)));
 }
 
-fn theme_toggle_button(
+pub(crate) fn theme_toggle_button(
     ui: &mut egui::Ui,
     dark_mode: bool,
     p: &ThemePalette,
@@ -3741,7 +3588,10 @@ fn draw_doc_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
     for i in 0..3 {
         let y = doc.top() + 6.0 + i as f32 * 4.0;
         painter.line_segment(
-            [Pos2::new(doc.left() + 3.5, y), Pos2::new(doc.right() - 3.5, y)],
+            [
+                Pos2::new(doc.left() + 3.5, y),
+                Pos2::new(doc.right() - 3.5, y),
+            ],
             Stroke::new(1.3_f32, color),
         );
     }
@@ -3755,48 +3605,145 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
             painter.line_segment([Pos2::new(c.x - 6.0, c.y + 6.0), Pos2::new(c.x, c.y)], s);
             painter.line_segment([Pos2::new(c.x + 6.0, c.y + 6.0), Pos2::new(c.x, c.y)], s);
             painter.line_segment([Pos2::new(c.x, c.y), Pos2::new(c.x, c.y - 7.0)], s);
-            painter.line_segment([Pos2::new(c.x - 3.5, c.y - 3.5), Pos2::new(c.x, c.y - 7.0)], s);
-            painter.line_segment([Pos2::new(c.x + 3.5, c.y - 3.5), Pos2::new(c.x, c.y - 7.0)], s);
+            painter.line_segment(
+                [Pos2::new(c.x - 3.5, c.y - 3.5), Pos2::new(c.x, c.y - 7.0)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + 3.5, c.y - 3.5), Pos2::new(c.x, c.y - 7.0)],
+                s,
+            );
         }
         Tool::Split => {
             painter.line_segment([Pos2::new(c.x, c.y + 7.0), Pos2::new(c.x, c.y)], s);
             painter.line_segment([Pos2::new(c.x, c.y), Pos2::new(c.x - 6.0, c.y - 6.0)], s);
             painter.line_segment([Pos2::new(c.x, c.y), Pos2::new(c.x + 6.0, c.y - 6.0)], s);
-            painter.line_segment([Pos2::new(c.x - 6.0, c.y - 6.0), Pos2::new(c.x - 2.0, c.y - 6.0)], s);
-            painter.line_segment([Pos2::new(c.x + 6.0, c.y - 6.0), Pos2::new(c.x + 2.0, c.y - 6.0)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 6.0, c.y - 6.0),
+                    Pos2::new(c.x - 2.0, c.y - 6.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 6.0, c.y - 6.0),
+                    Pos2::new(c.x + 2.0, c.y - 6.0),
+                ],
+                s,
+            );
         }
         Tool::Compress => {
-            painter.line_segment([Pos2::new(c.x - 7.0, c.y - 1.5), Pos2::new(c.x + 7.0, c.y - 1.5)], s);
-            painter.line_segment([Pos2::new(c.x - 7.0, c.y + 1.5), Pos2::new(c.x + 7.0, c.y + 1.5)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 7.0, c.y - 1.5),
+                    Pos2::new(c.x + 7.0, c.y - 1.5),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 7.0, c.y + 1.5),
+                    Pos2::new(c.x + 7.0, c.y + 1.5),
+                ],
+                s,
+            );
             painter.line_segment([Pos2::new(c.x, c.y - 8.0), Pos2::new(c.x, c.y - 3.5)], s);
             painter.line_segment([Pos2::new(c.x, c.y + 8.0), Pos2::new(c.x, c.y + 3.5)], s);
         }
         Tool::RemovePages => {
             let box_r = Rect::from_center_size(Pos2::new(c.x, c.y + 1.5), Vec2::new(12.0, 12.0));
             painter.rect_stroke(box_r, CornerRadius::same(2), s, egui::StrokeKind::Inside);
-            painter.line_segment([Pos2::new(c.x - 8.0, c.y - 5.5), Pos2::new(c.x + 8.0, c.y - 5.5)], s);
-            painter.line_segment([Pos2::new(c.x - 3.0, c.y - 1.0), Pos2::new(c.x + 3.0, c.y + 5.0)], s);
-            painter.line_segment([Pos2::new(c.x + 3.0, c.y - 1.0), Pos2::new(c.x - 3.0, c.y + 5.0)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 8.0, c.y - 5.5),
+                    Pos2::new(c.x + 8.0, c.y - 5.5),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 3.0, c.y - 1.0),
+                    Pos2::new(c.x + 3.0, c.y + 5.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 3.0, c.y - 1.0),
+                    Pos2::new(c.x - 3.0, c.y + 5.0),
+                ],
+                s,
+            );
         }
         Tool::ExtractPages => {
-            let back = Rect::from_center_size(Pos2::new(c.x - 2.5, c.y - 1.5), Vec2::new(11.0, 14.0));
-            let front = Rect::from_center_size(Pos2::new(c.x + 2.5, c.y + 1.5), Vec2::new(11.0, 14.0));
-            painter.rect_stroke(back, CornerRadius::same(2), Stroke::new(1.4_f32, color), egui::StrokeKind::Inside);
+            let back =
+                Rect::from_center_size(Pos2::new(c.x - 2.5, c.y - 1.5), Vec2::new(11.0, 14.0));
+            let front =
+                Rect::from_center_size(Pos2::new(c.x + 2.5, c.y + 1.5), Vec2::new(11.0, 14.0));
+            painter.rect_stroke(
+                back,
+                CornerRadius::same(2),
+                Stroke::new(1.4_f32, color),
+                egui::StrokeKind::Inside,
+            );
             painter.rect_stroke(front, CornerRadius::same(2), s, egui::StrokeKind::Inside);
         }
         Tool::ReorderPages => {
-            painter.line_segment([Pos2::new(c.x - 4.0, c.y + 6.0), Pos2::new(c.x - 4.0, c.y - 6.0)], s);
-            painter.line_segment([Pos2::new(c.x - 7.0, c.y - 3.0), Pos2::new(c.x - 4.0, c.y - 6.0)], s);
-            painter.line_segment([Pos2::new(c.x + 4.0, c.y - 6.0), Pos2::new(c.x + 4.0, c.y + 6.0)], s);
-            painter.line_segment([Pos2::new(c.x + 7.0, c.y + 3.0), Pos2::new(c.x + 4.0, c.y + 6.0)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 4.0, c.y + 6.0),
+                    Pos2::new(c.x - 4.0, c.y - 6.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 7.0, c.y - 3.0),
+                    Pos2::new(c.x - 4.0, c.y - 6.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 4.0, c.y - 6.0),
+                    Pos2::new(c.x + 4.0, c.y + 6.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 7.0, c.y + 3.0),
+                    Pos2::new(c.x + 4.0, c.y + 6.0),
+                ],
+                s,
+            );
         }
         Tool::Rotate => {
             painter.circle_stroke(c, 6.5, s);
-            painter.line_segment([Pos2::new(c.x + 4.0, c.y - 7.0), Pos2::new(c.x + 7.0, c.y - 2.0)], s);
-            painter.line_segment([Pos2::new(c.x + 2.0, c.y - 2.0), Pos2::new(c.x + 7.0, c.y - 2.0)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 4.0, c.y - 7.0),
+                    Pos2::new(c.x + 7.0, c.y - 2.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 2.0, c.y - 2.0),
+                    Pos2::new(c.x + 7.0, c.y - 2.0),
+                ],
+                s,
+            );
         }
         Tool::PageNumbers => {
-            painter.text(c, egui::Align2::CENTER_CENTER, "#", FontId::monospace(18.0), color);
+            painter.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "#",
+                FontId::monospace(18.0),
+                color,
+            );
         }
         Tool::Watermark => {
             let box_r = Rect::from_center_size(c, Vec2::new(18.0, 14.0));
@@ -3811,15 +3758,39 @@ fn draw_tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color3
             let box_r = Rect::from_center_size(c, Vec2::new(17.0, 14.0));
             painter.rect_stroke(box_r, CornerRadius::same(2), s, egui::StrokeKind::Inside);
             painter.circle_filled(Pos2::new(c.x - 4.0, c.y - 2.5), 1.8, color);
-            painter.line_segment([Pos2::new(c.x - 6.0, c.y + 5.0), Pos2::new(c.x - 1.0, c.y)], s);
-            painter.line_segment([Pos2::new(c.x - 1.0, c.y), Pos2::new(c.x + 2.5, c.y + 3.0)], s);
-            painter.line_segment([Pos2::new(c.x + 2.5, c.y + 3.0), Pos2::new(c.x + 6.0, c.y - 1.0)], s);
+            painter.line_segment(
+                [Pos2::new(c.x - 6.0, c.y + 5.0), Pos2::new(c.x - 1.0, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 1.0, c.y), Pos2::new(c.x + 2.5, c.y + 3.0)],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 2.5, c.y + 3.0),
+                    Pos2::new(c.x + 6.0, c.y - 1.0),
+                ],
+                s,
+            );
         }
         Tool::Unlock => {
             let body = Rect::from_center_size(Pos2::new(c.x, c.y + 3.0), Vec2::new(13.0, 9.5));
             painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
-            painter.line_segment([Pos2::new(c.x - 3.5, c.y - 1.5), Pos2::new(c.x - 3.5, c.y - 6.0)], s);
-            painter.line_segment([Pos2::new(c.x - 3.5, c.y - 6.0), Pos2::new(c.x + 3.5, c.y - 6.0)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 3.5, c.y - 1.5),
+                    Pos2::new(c.x - 3.5, c.y - 6.0),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 3.5, c.y - 6.0),
+                    Pos2::new(c.x + 3.5, c.y - 6.0),
+                ],
+                s,
+            );
             painter.circle_filled(Pos2::new(c.x, c.y + 3.0), 1.6, color);
         }
         Tool::InfoMetadata => {

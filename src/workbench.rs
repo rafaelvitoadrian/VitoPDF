@@ -136,7 +136,7 @@ pub fn ocr(input: &Path, output: &Path) -> Result<String, String> {
 }
 
 #[cfg(embedded_ocr)]
-fn install_ocr() -> Result<(), String> {
+pub(crate) fn install_ocr() -> Result<(), String> {
     static INSTALLED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     INSTALLED
         .get_or_init(|| {
@@ -152,7 +152,7 @@ fn install_ocr() -> Result<(), String> {
 }
 
 #[cfg(not(embedded_ocr))]
-fn install_ocr() -> Result<(), String> {
+pub(crate) fn install_ocr() -> Result<(), String> {
     Err("Model OCR tidak tertanam di build ini. Gunakan EXE dari GitHub Release atau set VITOPDF_OCR_MODELS saat build.".into())
 }
 
@@ -227,6 +227,14 @@ mod tests {
         call(&mut engine, "sign_id_create", &json!({
             "name": "VitoPDF Test", "key": "p256", "path": certificate, "password": "test-passphrase"
         })).unwrap();
+        let editor_output = dir.path().join("editor-signed.pdf");
+        let mut editor = crate::edit_session::EditSession::open(&input, None).unwrap();
+        editor
+            .sign_copy(&certificate, "test-passphrase", &editor_output)
+            .unwrap();
+        let opened = call(&mut engine, "doc_open", &json!({"path":editor_output})).unwrap();
+        let signatures = call(&mut engine, "sign_list", &json!({"doc":opened["doc"]})).unwrap();
+        assert_eq!(signatures["signed"], 1);
         run(&input, &output, json!({"steps": [
             {"tool": "sign_document", "args": {"id": certificate, "password": "test-passphrase", "page": 1}}
         ]})).unwrap();

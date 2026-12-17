@@ -8,6 +8,7 @@ mod pdf_ops;
 mod preview;
 mod reader;
 mod settings;
+mod update;
 mod workbench;
 
 use eframe::egui;

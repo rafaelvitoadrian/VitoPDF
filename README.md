@@ -1,6 +1,8 @@
 # VitoPDF
 
-Studio PDF desktop **100% offline** yang dibangun dengan **Rust** (`eframe` / `egui` + `lopdf`), dikemas menjadi satu file eksekusi tunggal (`vitopdf.exe`) tanpa instalasi dan tanpa koneksi internet.
+Studio PDF desktop dengan **pemrosesan PDF offline** yang dibangun dengan **Rust** (`eframe` / `egui` + `lopdf`), dikemas menjadi satu file eksekusi tunggal (`vitopdf.exe`) tanpa instalasi.
+
+Tombol **Update** hanya menghubungi [GitHub Releases VitoPDF](https://github.com/rafaelvitoadrian/VitoPDF/releases/latest) saat diklik. Aplikasi membandingkan versi stabil dengan versi terpasang dan menyediakan tautan unduh jika tersedia. Dokumen tidak dikirim dan pembaruan tidak dipasang otomatis.
 
 Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke folder hasil yang dapat dipilih (bawaan `vitopdf_output/`) dengan batas masukan **256 MiB per file**. Hasil boleh melebihi ukuran tersebut.
 
@@ -16,11 +18,16 @@ Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak p
 
 ### Mode Edit PDF
 
-Klik **Edit PDF** di beranda, lalu buka atau seret PDF ke editor. Alat ada di kiri, halaman asli di tengah, dan properti di kanan. Di jendela sempit, panel alat dan properti bisa dilipat.
+Klik **Buka PDF** (Ctrl+O) atau seret PDF ke beranda. Gunakan **Ctrl+K** untuk mencari alat di beranda. Daftar terakhir dibuka hanya tersimpan selama sesi berjalan.
 
+Di editor, gunakan **Buka PDF → Buka di tab baru…** untuk membuka dokumen lain dan menu **Tab** untuk berpindah. **Baca** menyembunyikan panel samping. Klik **Semua alat** untuk menampilkan kembali alat. Alat ada di kiri, halaman asli di tengah, dan properti di kanan. Di jendela sempit, panel alat dan properti bisa dilipat.
+
+- **Cari teks** (Ctrl+F) menyorot kecocokan dan menampilkan hingga 200 hasil. **Bookmark** menandai halaman dan menavigasi dokumen.
+- **Pindai & OCR** mengenali teks pada halaman pemindaian jika model OCR tertanam. **Lindungi PDF** menetapkan kata sandi sebelum menyimpan salinan.
+- **Tanda tangan** menggunakan sertifikat PKCS#12 lokal untuk menyimpan salinan bertanda tangan. Dokumen kerja tetap terbuka.
 - **Edit teks** memilih paragraf dari halaman atau daftar. **Tambah teks** menempatkan teks baru pada titik yang dipilih.
 - **Komentar** menambah atau menghapus catatan. **Isi formulir** mengubah nilai field interaktif yang dapat diedit.
-- **Atur halaman** memutar, menggeser, menghapus, atau menyisipkan halaman kosong maupun halaman dari PDF lain. Gunakan **Urungkan** dan **Ulangi** untuk meninjau perubahan.
+- **Atur halaman** memutar, menggeser, menduplikasi, menghapus, atau menyisipkan halaman kosong maupun halaman dari PDF lain. Gunakan **Urungkan** dan **Ulangi** untuk meninjau perubahan.
 
 ![Mode Edit PDF dengan alat, halaman, dan properti](docs/screenshots/edit-pdf.png)
 

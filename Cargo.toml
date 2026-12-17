@@ -13,6 +13,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 hayro = "=0.7.1"
 tempfile = "3"
 serde_json = "1"
+semver = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 pdfcraft-automation = { git = "https://github.com/storytold/pdfcraft.git", rev = "1c13cd68e97bca1b777a2c3c4c1f345999f141a5", version = "0.23.1", default-features = false }
 pdfcraft-engine = { git = "https://github.com/storytold/pdfcraft.git", rev = "1c13cd68e97bca1b777a2c3c4c1f345999f141a5", version = "0.23.1" }
 pdfcraft-ocr = { git = "https://github.com/storytold/pdfcraft.git", rev = "1c13cd68e97bca1b777a2c3c4c1f345999f141a5", version = "0.23.1" }

@@ -13,6 +13,11 @@ pub enum Inspector {
     Text,
     Comments,
     Forms,
+    Bookmarks,
+    Search,
+    Protect,
+    Ocr,
+    Sign,
 }
 
 pub enum Change {
@@ -20,6 +25,10 @@ pub enum Change {
     Move(i32),
     Delete,
     Blank,
+    Duplicate,
+    Ocr,
+    Bookmark(String),
+    Protect(String),
     Insert(PathBuf),
     EditText {
         paragraph: u64,
@@ -60,6 +69,7 @@ pub struct EditSession {
     id: DocId,
     page: usize,
     dirty: bool,
+    matches: Vec<Value>,
 }
 
 impl EditSession {
@@ -81,6 +91,7 @@ impl EditSession {
             id,
             page: 1,
             dirty: false,
+            matches: vec![],
         })
     }
 
@@ -99,6 +110,19 @@ impl EditSession {
     fn command(&mut self, tool: &str, mut args: Value) -> Result<Value, String> {
         args["doc"] = json!(self.id.0);
         call(&mut self.engine, tool, &args)
+    }
+
+    pub fn search(&mut self, query: &str) -> Result<bool, String> {
+        let mut result = self.command(
+            "text_find",
+            json!({"query":query,"limit":200,"stop_at_limit":true}),
+        )?;
+        self.matches = result["matches"]
+            .take()
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(result["complete"].as_bool().unwrap_or(false))
     }
 
     pub fn change(&mut self, change: Change) -> Result<(), String> {
@@ -120,6 +144,17 @@ impl EditSession {
             Change::Move(_) => return Err("Halaman sudah berada di batas dokumen.".into()),
             Change::Delete if count > 1 => ("page_delete", json!({"pages":[page]}), page),
             Change::Delete => return Err("Sisakan minimal satu halaman.".into()),
+            Change::Ocr => {
+                crate::workbench::install_ocr()?;
+                (
+                    "ocr_recognize",
+                    json!({"engine":"ocrs","output_mode":"searchable","pages":[page]}),
+                    page,
+                )
+            }
+            Change::Duplicate => ("page_duplicate", json!({"pages":[page]}), page + 1),
+            Change::Bookmark(title) => ("bookmark_add", json!({"page":page,"title":title}), page),
+            Change::Protect(password) => ("doc_protect", json!({"open_password":password}), page),
             Change::Blank => ("page_insert_blank", json!({"at": page + 1}), page + 1),
             Change::Insert(path) => {
                 crate::pdf_ops::validate_input_file_size(&path)?;
@@ -153,8 +188,27 @@ impl EditSession {
             Change::Redo => ("edit_redo", json!({}), page),
         };
         self.command(tool, args)?;
+        self.matches.clear();
         self.dirty = true;
         self.set_page(next)
+    }
+
+    pub fn sign_copy(
+        &mut self,
+        certificate: &Path,
+        password: &str,
+        output: &Path,
+    ) -> Result<(), String> {
+        let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let staged = staging.path().join("signed.pdf");
+        self.command(
+            "sign_document",
+            json!({"id":certificate,"password":password,"page":self.page,"out":staged}),
+        )?;
+        crate::pdf_ops::publish_pdf(output, |file| {
+            std::io::copy(&mut std::fs::File::open(&staged)?, file).map(|_| ())
+        })
+        .map(|_| ())
     }
 
     pub fn save(&mut self, output: &Path) -> Result<(), String> {
@@ -194,7 +248,11 @@ impl EditSession {
         };
         let page = self.page;
         result.detail = match tab {
-            Inspector::Pages => Ok(Vec::new()),
+            Inspector::Pages | Inspector::Protect | Inspector::Ocr | Inspector::Sign => {
+                Ok(Vec::new())
+            }
+            Inspector::Bookmarks => self.detail("bookmark_list", "bookmarks", json!({})),
+            Inspector::Search => Ok(self.matches.clone()),
             Inspector::Text => self.detail("text_paragraphs", "paragraphs", json!({"page":page})),
             Inspector::Comments => self.detail("comment_list", "comments", json!({"page":page})),
             Inspector::Forms => {
@@ -247,6 +305,42 @@ impl EditSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_search_bookmark_and_encrypt() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("doc.pdf");
+        let output = dir.path().join("protected.pdf");
+        crate::pdf_ops::create_sample_pdf(&input, 1, "Original").unwrap();
+        let mut editor = EditSession::open(&input, None).unwrap();
+        editor.change(Change::Duplicate).unwrap();
+        assert_eq!(editor.view(Inspector::Pages, false).unwrap().count, 2);
+        editor.change(Change::Bookmark("Salinan".into())).unwrap();
+        assert_eq!(
+            editor
+                .view(Inspector::Bookmarks, false)
+                .unwrap()
+                .detail
+                .unwrap()[0]["page"],
+            2
+        );
+        editor.search("Original").unwrap();
+        assert_eq!(
+            editor
+                .view(Inspector::Search, false)
+                .unwrap()
+                .detail
+                .unwrap()
+                .len(),
+            2
+        );
+        editor
+            .change(Change::Protect("example-secret".into()))
+            .unwrap();
+        editor.save(&output).unwrap();
+        assert!(EditSession::open(&output, None).is_err());
+        assert!(EditSession::open(&output, Some("example-secret")).is_ok());
+    }
 
     #[test]
     fn editing_text_notes_forms_and_save_as_keep_the_source() {
