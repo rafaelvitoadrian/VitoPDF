@@ -5,6 +5,7 @@ mod cli;
 mod edit_session;
 mod editor;
 mod pdf_ops;
+mod palette;
 mod preview;
 mod reader;
 mod settings;

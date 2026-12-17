@@ -1,6 +1,7 @@
+mod export;
 use crate::preview::Raster;
 use crate::workbench::call;
-use pdfcraft_automation::{Automation, Content};
+use pdfcraft_automation::Automation;
 use pdfcraft_engine::DocId;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -18,9 +19,17 @@ pub enum Inspector {
     Protect,
     Ocr,
     Sign,
+    Markup,
+    Export,
+    Redact,
 }
 
 pub enum Change {
+    MoveTo(usize, usize),
+    Mark(&'static str, String),
+    Ink(Vec<Vec<[f32; 2]>>),
+    Signature(PathBuf, [f32; 4]),
+    Redact(String),
     Rotate(i32),
     Move(i32),
     Delete,
@@ -130,6 +139,49 @@ impl EditSession {
         let count = self.doc()?.info.pages.len();
         let width = self.doc()?.info.pages[page - 1].width;
         let (tool, args, next) = match change {
+            Change::MoveTo(from, to)
+                if from != to && (1..=count).contains(&from) && (1..=count).contains(&to) =>
+            {
+                (
+                    "page_move",
+                    json!({"pages":[from],"to":if from<to {to+1}else{to}}),
+                    to,
+                )
+            }
+            Change::MoveTo(..) => return Err("Urutan halaman tidak valid.".into()),
+            Change::Mark(kind, find) => (
+                "comment_add",
+                json!({"page":page,"type":kind,"find":find,"all":true}),
+                page,
+            ),
+            Change::Ink(strokes) => (
+                "comment_add",
+                json!({"page":page,"type":"ink","strokes":strokes,"color":"black"}),
+                page,
+            ),
+            Change::Signature(path, rect) => {
+                crate::pdf_ops::validate_input_file_size(&path)?;
+                (
+                    "page_add_image",
+                    json!({"page":page,"path":path,"rect":rect}),
+                    page,
+                )
+            }
+            Change::Redact(find) => {
+                if self.doc()?.is_signed() {
+                    return Err("Redaksi memerlukan PDF tanpa tanda tangan digital.".into());
+                }
+                if find.trim().is_empty() {
+                    return Err("Masukkan teks untuk dihapus.".into());
+                }
+                let hits = self.command("text_find", json!({"query":find,"limit":1}))?;
+                if hits["count"] == 0 {
+                    return Err("Teks tidak ditemukan.".into());
+                }
+                self.command("redact_mark", json!({"find":find}))?;
+                self.dirty = true;
+                ("redact_apply", json!({}), page)
+            }
             Change::Rotate(degrees) => (
                 "page_rotate",
                 json!({"pages":[page],"degrees":degrees}),
@@ -248,9 +300,13 @@ impl EditSession {
         };
         let page = self.page;
         result.detail = match tab {
-            Inspector::Pages | Inspector::Protect | Inspector::Ocr | Inspector::Sign => {
-                Ok(Vec::new())
-            }
+            Inspector::Markup
+            | Inspector::Export
+            | Inspector::Redact
+            | Inspector::Pages
+            | Inspector::Protect
+            | Inspector::Ocr
+            | Inspector::Sign => Ok(Vec::new()),
             Inspector::Bookmarks => self.detail("bookmark_list", "bookmarks", json!({})),
             Inspector::Search => Ok(self.matches.clone()),
             Inspector::Text => self.detail("text_paragraphs", "paragraphs", json!({"page":page})),
@@ -267,7 +323,7 @@ impl EditSession {
         }
         .map(Arc::from);
         if render {
-            result.raster = Some(self.render(size));
+            result.raster = Some(self.raster(page, 1100.));
         }
         Ok(result)
     }
@@ -277,27 +333,30 @@ impl EditSession {
         Ok(value[key].take().as_array().cloned().unwrap_or_default())
     }
 
-    fn render(&mut self, size: [f32; 2]) -> Result<Raster, String> {
-        let dpi = (1100.0 * 72.0 / size[0].max(size[1])).clamp(1.0, 108.0);
-        let parts = self
+    pub fn raster(&mut self, page: usize, edge: f32) -> Result<Raster, String> {
+        let info = self
+            .doc()?
+            .info
+            .pages
+            .get(page.saturating_sub(1))
+            .ok_or("Halaman tidak ada.")?;
+        let size = [info.width, info.height];
+        // Request raw pixels from the session's renderer instead of encoding
+        // a PNG and immediately decoding it on every page or thumbnail request.
+        let scale = (edge / size[0].max(size[1])).min(300. / 72.);
+        let (w, h, pixels) = self
             .engine
-            .call(
-                "page_render",
-                &json!({"doc": self.id.0, "page": self.page,"dpi":dpi}),
-            )
+            .render_pixels(self.id.0, page, scale)
             .map_err(|e| e.to_string())?;
-        let Some(Content::Png { data, .. }) = parts.first() else {
-            return Err("Pratinjau halaman gagal dimuat.".into());
-        };
-        let decoded = image::load_from_memory_with_format(data, image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?
-            .into_rgba8();
-        let width = u16::try_from(decoded.width()).map_err(|e| e.to_string())?;
-        let height = u16::try_from(decoded.height()).map_err(|e| e.to_string())?;
+        let width = u16::try_from(w).map_err(|e| e.to_string())?;
+        let height = u16::try_from(h).map_err(|e| e.to_string())?;
+        if width == 0 || height == 0 || pixels.len() != width as usize * height as usize * 4 {
+            return Err("Ukuran pratinjau tidak valid.".into());
+        }
         Ok(Raster {
             width,
             height,
-            rgba: decoded.into_raw(),
+            rgba: pixels.to_vec(),
         })
     }
 }
@@ -305,6 +364,51 @@ impl EditSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_exports_marks_and_redaction() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("original.pdf");
+        crate::pdf_ops::create_sample_pdf(&path, 3, "Sensitive").unwrap();
+        let mut doc = EditSession::open(&path, None).unwrap();
+        doc.change(Change::MoveTo(1, 3)).unwrap();
+        assert_eq!(doc.page, 3);
+        for ext in ["docx", "xlsx", "png"] {
+            let out = d.path().join(format!("page.{ext}"));
+            doc.export(&out).unwrap();
+            assert!(doc.export(&out).is_err());
+            let bytes = std::fs::read(out).unwrap();
+            assert!(if ext == "png" {
+                bytes.starts_with(b"\x89PNG")
+            } else {
+                bytes.starts_with(b"PK")
+            });
+        }
+        doc.change(Change::Signature(
+            d.path().join("page.png"),
+            [30., 100., 120., 155.],
+        ))
+        .unwrap();
+        for kind in ["highlight", "underline", "strikeout"] {
+            doc.change(Change::Mark(kind, "Sensitive".into())).unwrap();
+        }
+        doc.change(Change::Ink(vec![vec![[30., 80.], [70., 90.], [65., 72.]]]))
+            .unwrap();
+        assert!(
+            doc.view(Inspector::Comments, false)
+                .unwrap()
+                .detail
+                .unwrap()
+                .len()
+                >= 4
+        );
+        doc.change(Change::Redact("Sensitive".into())).unwrap();
+        let out = d.path().join("clean.pdf");
+        doc.save(&out).unwrap();
+        let mut saved = EditSession::open(&out, None).unwrap();
+        saved.search("Sensitive").unwrap();
+        assert!(saved.matches.is_empty());
+    }
 
     #[test]
     fn duplicate_search_bookmark_and_encrypt() {

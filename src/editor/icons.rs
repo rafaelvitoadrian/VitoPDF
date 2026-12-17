@@ -58,6 +58,25 @@ pub(super) fn action(
         );
     };
     match tab {
+        Inspector::Export => {
+            rect(-2., 2., 12., 12.);
+            line(&[(-2., 2.), (7., -7.), (1., -7.), (7., -7.), (7., -1.)]);
+        }
+        Inspector::Redact => {
+            rect(0., 0., 16., 12.);
+            line(&[(-5., 0.), (5., 0.)]);
+        }
+        Inspector::Markup => {
+            line(&[(-7., 7.), (7., 7.)]);
+            line(&[
+                (-5., 3.),
+                (-4., -1.),
+                (3., -8.),
+                (7., -4.),
+                (0., 3.),
+                (-5., 3.),
+            ]);
+        }
         Inspector::Search => {
             painter.circle_stroke(c - Vec2::splat(2.), 5.5, stroke);
             line(&[(2., 2.), (7., 7.)]);

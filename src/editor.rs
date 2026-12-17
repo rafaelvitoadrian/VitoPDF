@@ -1,3 +1,6 @@
+mod pages;
+use pages::Layout;
+mod annotations;
 mod icons;
 use crate::app::ThemePalette;
 use crate::edit_session::{Change, EditSession, Inspector, View};
@@ -7,12 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 enum Command {
+    Tile(usize, bool, Sender<Result<crate::preview::Raster, String>>),
     Open(PathBuf, String),
     Navigate(usize),
     Inspect,
     Search(String),
     Edit(Change),
     Save(PathBuf),
+    Export(PathBuf),
     Sign(PathBuf, String, PathBuf),
 }
 
@@ -43,7 +48,26 @@ enum Placement {
     Note,
 }
 
+const ACTIONS: &[(&str, Inspector, Option<Placement>)] = &[
+    ("Ekspor PDF", Inspector::Export, None),
+    ("Anotasi", Inspector::Markup, None),
+    ("Redaksi", Inspector::Redact, None),
+    ("Cari teks", Inspector::Search, None),
+    ("Bookmark", Inspector::Bookmarks, None),
+    ("Atur halaman", Inspector::Pages, None),
+    ("Edit teks", Inspector::Text, None),
+    ("Tambah teks", Inspector::Text, Some(Placement::Text)),
+    ("Komentar", Inspector::Comments, Some(Placement::Note)),
+    ("Isi formulir", Inspector::Forms, None),
+    ("Pindai & OCR", Inspector::Ocr, None),
+    ("Lindungi PDF", Inspector::Protect, None),
+    ("Tanda tangan", Inspector::Sign, None),
+];
+
 pub struct Editor {
+    id: u64,
+    pages: pages::Pages,
+    palette: crate::palette::Palette,
     commands: Sender<(Command, Inspector)>,
     events: Receiver<Event>,
     busy: bool,
@@ -67,6 +91,7 @@ pub struct Editor {
     searched: bool,
     compact_details: bool,
     protection: String,
+    marks: annotations::Marks,
     certificate: Option<PathBuf>,
 }
 
@@ -76,7 +101,11 @@ impl Editor {
         let (tx, events) = mpsc::channel();
         let worker_ctx = ctx.clone();
         std::thread::spawn(move || worker(rx, tx, &worker_ctx));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mut editor = Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            pages: Default::default(),
+            palette: Default::default(),
             commands,
             events,
             busy: false,
@@ -100,12 +129,18 @@ impl Editor {
             searched: false,
             compact_details: false,
             protection: String::new(),
+            marks: Default::default(),
             certificate: None,
         };
         if let Some(path) = source {
             editor.request(Command::Open(path, String::new()));
         }
         editor
+    }
+
+    pub fn suspend(&mut self) {
+        // Keep the editable document and current page, drop offscreen previews.
+        self.pages.invalidate();
     }
 
     pub fn source(&self) -> Option<&PathBuf> {
@@ -115,6 +150,9 @@ impl Editor {
     fn request(&mut self, command: Command) {
         if self.busy {
             return;
+        }
+        if matches!(command, Command::Edit(_) | Command::Open(..)) {
+            self.pages.invalidate();
         }
         if matches!(command, Command::Edit(_)) {
             self.searched = false;
@@ -148,6 +186,9 @@ impl Editor {
             }
             Event::View(mut view, opened, message) => {
                 if let Some(path) = opened {
+                    self.pages = Default::default();
+                    self.zoom = 1.;
+                    self.marks = Default::default();
                     self.source = Some(path);
                     self.draft.clear();
                     self.protection.clear();
@@ -164,13 +205,16 @@ impl Editor {
                             None
                         }
                     };
+                    self.marks.strokes.clear();
                     self.selected = None;
                     self.at = None;
                 }
                 if let Some(message) = message {
                     self.message = Some((message, false));
                 }
-                self.page = view.page;
+                if self.pages.layout == Layout::Single || self.page > view.count {
+                    self.page = view.page;
+                }
                 self.view = Some(view);
             }
         }
@@ -184,13 +228,25 @@ impl Editor {
         if self.busy {
             return;
         }
+        self.pages.layout = Layout::Single;
         self.right = true;
+        if self.view.as_ref().is_some_and(|v| v.page != self.page) {
+            self.protection.clear();
+            self.certificate = None;
+            self.tab = tab;
+            self.placement = placement;
+            self.marks = Default::default();
+            self.draft.clear();
+            self.request(Command::Navigate(self.page));
+            return;
+        }
         if self.tab == tab && self.placement == placement {
             return;
         }
         self.protection.clear();
         self.certificate = None;
         let refresh = tab != self.tab;
+        self.marks = Default::default();
         self.tab = tab;
         self.placement = placement;
         self.selected = None;
@@ -257,21 +313,55 @@ impl Editor {
         updates: &mut crate::update::Updates,
         others: &[Editor],
     ) -> Option<EditorAction> {
+        self.pages.poll(ctx);
         self.receive(ctx);
         let mut action = None;
+        if !self.busy && self.view.is_some() && self.leave.is_none() {
+            let mut labels: Vec<_> = ACTIONS.iter().map(|v| v.0).collect();
+            labels.extend([
+                "Satu halaman",
+                "Gulir berkelanjutan",
+                "Dua halaman",
+                "Ganti tema",
+                "Update VitoPDF",
+            ]);
+            if let Some(i) = self.palette.show(ctx, &labels) {
+                if let Some(&(_, tab, place)) = ACTIONS.get(i) {
+                    self.change_tab(tab, place);
+                    self.compact_details = true;
+                } else {
+                    match i - ACTIONS.len() {
+                        0 => self.set_layout(Layout::Single),
+                        1 => self.set_layout(Layout::Continuous),
+                        2 => self.set_layout(Layout::Spread),
+                        3 => action = Some(EditorAction::Theme),
+                        _ => updates.check(ctx),
+                    }
+                }
+            }
+        }
         let other_dirty = others.iter().position(Editor::dirty);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && let Some(index) = other_dirty {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if !self.busy && self.leave.is_none() {
+            if !self.busy && self.leave.is_none() && !self.dirty() {
                 return Some(EditorAction::Switch(index));
             }
+        }
+        if close && other_dirty.is_some() && self.dirty() && !self.busy {
+            self.leave = Some(Leave::Tab);
         }
         if close && other_dirty.is_none() && (self.dirty() || self.busy) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.busy {
                 self.leave = Some(Leave::Close);
             }
+        }
+        if self.pages.layout == Layout::Single
+            && !self.busy
+            && self.view.as_ref().is_some_and(|v| v.page != self.page)
+        {
+            self.request(Command::Navigate(self.page));
         }
         let can_edit = !self.busy
             && self.leave.is_none()
@@ -320,48 +410,60 @@ impl Editor {
                 ui.spacing_mut().button_padding.x = 6.;
                 ui.horizontal_wrapped(|ui| {
                     self.navigation(ui, output_dir, &mut action, other_dirty);
-                    if !others.is_empty() {
-                        ui.add_enabled_ui(!self.busy && self.leave.is_none(), |ui| {
-                            ui.menu_button(format!("Tab ({})", others.len() + 1), |ui| {
-                                for (index, other) in others.iter().enumerate() {
-                                    let name = other
-                                        .source()
-                                        .and_then(|p| p.file_name())
-                                        .unwrap_or_default()
-                                        .to_string_lossy();
-                                    if ui
-                                        .button(format!(
-                                            "{}{}",
-                                            name,
-                                            if other.dirty() { " •" } else { "" }
-                                        ))
-                                        .clicked()
-                                    {
-                                        action = Some(EditorAction::Switch(index));
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
+                    if !others.is_empty() || (wide && self.source.is_some()) {
+                        let width = if wide {
+                            (ui.available_size_before_wrap().x - 264.).max(160.)
+                        } else {
+                            ui.available_width().min(220.)
+                        };
+                        ui.allocate_ui(Vec2::new(width, 32.), |ui| {
+                            egui::ScrollArea::horizontal()
+                                .id_salt("document_tabs")
+                                .max_width(width)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let mut tabs: Vec<_> = others
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, e)| (Some(i), e))
+                                            .collect();
+                                        tabs.push((None, &*self));
+                                        tabs.sort_by_key(|(_, e)| e.id);
+                                        for (index, e) in tabs {
+                                            let path = e
+                                                .source()
+                                                .map(|p| p.as_path())
+                                                .unwrap_or(Path::new("Dokumen"));
+                                            let name = path
+                                                .file_name()
+                                                .unwrap_or_default()
+                                                .to_string_lossy();
+                                            let label = format!(
+                                                "{}{}",
+                                                name,
+                                                if e.dirty() { " •" } else { "" }
+                                            );
+                                            let button = egui::Button::new(label)
+                                                .truncate()
+                                                .frame(index.is_none())
+                                                .fill(if index.is_none() {
+                                                    p.surface_container_lowest
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                });
+                                            let r = ui
+                                                .add_sized([145., 30.], button)
+                                                .on_hover_text(path.display().to_string());
+                                            if r.clicked()
+                                                && let Some(i) = index
+                                            {
+                                                action = Some(EditorAction::Switch(i));
+                                            }
+                                        }
+                                    });
+                                });
                         });
-                    }
-                    if wide && let Some(path) = self.source() {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        egui::Frame::new()
-                            .fill(p.surface_container_lowest)
-                            .corner_radius(6)
-                            .inner_margin(6)
-                            .show(ui, |ui| {
-                                ui.set_max_width(195.);
-                                ui.add(
-                                    egui::Label::new(format!(
-                                        "{}{}",
-                                        name,
-                                        if self.dirty() { " •" } else { "" }
-                                    ))
-                                    .truncate(),
-                                )
-                                .on_hover_text(path.display().to_string());
-                            });
                     }
                     if !others.is_empty()
                         && ui
@@ -428,6 +530,7 @@ impl Editor {
                             self.change_tab(Inspector::Pages, None);
                             self.right = false;
                         }
+                        self.view_menu(ui);
                         for (label, tab) in [
                             ("Edit", Inspector::Text),
                             ("Formulir", Inspector::Forms),
@@ -491,6 +594,7 @@ impl Editor {
             }
             egui::CentralPanel::default().show(ctx, |ui| {
                 if !wide {
+                    self.view_menu(ui);
                     ui.collapsing("Alat edit", |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("compact_tools")
@@ -506,6 +610,24 @@ impl Editor {
                                 .max_height(180.0)
                                 .show(ui, |ui| self.inspector(ui, can_edit));
                         });
+                }
+                if self.pages.layout != Layout::Single {
+                    if !wide {
+                        ui.horizontal(|ui| {
+                            if ui.button("Sebelumnya").clicked() {
+                                self.page = self.page.saturating_sub(1).max(1);
+                            }
+                            if ui.button("Berikutnya").clicked() {
+                                self.page =
+                                    (self.page + 1).min(self.view.as_ref().map_or(1, |v| v.count));
+                            }
+                            if ui.button("Edit halaman").clicked() {
+                                self.set_layout(Layout::Single);
+                            }
+                        });
+                    }
+                    self.reading(ui);
+                    return;
                 }
                 if wide
                     && ui.available_width() > 490.
@@ -633,6 +755,31 @@ impl Editor {
         }
     }
 
+    fn view_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Tampilan", |ui| {
+            for (name, layout) in [
+                ("Satu halaman", Layout::Single),
+                ("Gulir berkelanjutan", Layout::Continuous),
+                ("Dua halaman", Layout::Spread),
+            ] {
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new(name))
+                    .clicked()
+                {
+                    self.set_layout(layout);
+                    ui.close_menu();
+                }
+            }
+        });
+    }
+    fn set_layout(&mut self, layout: Layout) {
+        self.pages.layout = layout;
+        self.pages.jump = Some(self.page);
+        if layout != Layout::Single {
+            self.left = false;
+            self.right = false;
+        }
+    }
     fn navigation(
         &mut self,
         ui: &mut egui::Ui,
@@ -642,7 +789,9 @@ impl Editor {
     ) {
         ui.add_enabled_ui(!self.busy && self.leave.is_none(), |ui| {
             if ui.button("‹ Beranda").clicked() {
-                if let Some(index) = other_dirty {
+                if self.dirty() && other_dirty.is_some() {
+                    self.leave = Some(Leave::Tab);
+                } else if let Some(index) = other_dirty {
                     *action = Some(EditorAction::Switch(index));
                 } else if self.dirty() {
                     self.leave = Some(Leave::Home);
@@ -705,59 +854,28 @@ impl Editor {
     }
 
     fn tools(&mut self, ui: &mut egui::Ui, editable: bool) {
-        egui::ScrollArea::vertical()
-            .id_salt("edit_tools_scroll")
-            .show(ui, |ui| {
-                ui.add_space(8.0);
-                ui.strong("Semua alat");
-                ui.separator();
-                self.tool_buttons(ui, editable);
-                if let Some(view) = &self.view {
-                    let count = view.count;
-                    ui.add_space(12.0);
-                    ui.strong("Halaman");
-                    egui::ScrollArea::vertical()
-                        .id_salt("editor_page_list")
-                        .max_height(210.0)
-                        .show_rows(ui, 30.0, count, |ui, rows| {
-                            for row in rows {
-                                let page = row + 1;
-                                let active = self.page == page;
-                                let label =
-                                    RichText::new(format!("Halaman {page}")).color(if active {
-                                        Color32::WHITE
-                                    } else {
-                                        ui.visuals().text_color()
-                                    });
-                                if ui
-                                    .add_enabled(
-                                        !self.busy,
-                                        egui::Button::new(label).selected(active),
-                                    )
-                                    .clicked()
-                                {
-                                    self.page = page;
-                                }
-                            }
-                        });
-                }
-            });
+        ui.horizontal(|ui| {
+            if ui.button("Alat").clicked() {
+                self.pages.thumbs = false;
+            }
+            if ui.button("Halaman").clicked() {
+                self.pages.thumbs = true;
+                self.set_layout(Layout::Single);
+            }
+        });
+        ui.separator();
+        if self.pages.thumbs {
+            self.thumbnails(ui, editable && self.pages.layout == Layout::Single);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("edit_tools_scroll")
+                .show(ui, |ui| self.tool_buttons(ui, editable));
+        }
     }
 
     fn tool_buttons(&mut self, ui: &mut egui::Ui, editable: bool) {
         ui.add_enabled_ui(!self.busy && self.leave.is_none(), |ui| {
-            for (label, tab, place) in [
-                ("Cari teks", Inspector::Search, None),
-                ("Bookmark", Inspector::Bookmarks, None),
-                ("Atur halaman", Inspector::Pages, None),
-                ("Edit teks", Inspector::Text, None),
-                ("Tambah teks", Inspector::Text, Some(Placement::Text)),
-                ("Komentar", Inspector::Comments, Some(Placement::Note)),
-                ("Isi formulir", Inspector::Forms, None),
-                ("Pindai & OCR", Inspector::Ocr, None),
-                ("Lindungi PDF", Inspector::Protect, None),
-                ("Tanda tangan", Inspector::Sign, None),
-            ] {
+            for &(label, tab, place) in ACTIONS {
                 let selected = self.tab == tab && self.placement == place;
                 if icons::action(ui, label, tab, selected && self.right, false) {
                     self.change_tab(tab, place);
@@ -800,6 +918,9 @@ impl Editor {
                         Inspector::Protect => "Lindungi PDF",
                         Inspector::Ocr => "Pindai & OCR",
                         Inspector::Sign => "Tanda tangan",
+                        Inspector::Export => "Ekspor PDF",
+                        Inspector::Redact => "Redaksi",
+                        Inspector::Markup => "Anotasi",
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Tutup").clicked() {
@@ -962,7 +1083,11 @@ impl Editor {
                     ui.label("Gunakan build dengan model OCR tertanam.");
                 }
             }
+            Inspector::Export => self.exports(ui),
+            Inspector::Markup => self.markup(ui, editable),
+            Inspector::Redact => self.redact(ui, editable),
             Inspector::Sign => {
+                self.visual_signature(ui, editable);
                 ui.label(
                     "Tandatangani salinan dengan sertifikat PKCS#12. Dokumen kerja tetap terbuka.",
                 );
@@ -1280,6 +1405,7 @@ impl Editor {
                         }
                     }
                     ui.add_space((ui.available_height() - 306.).max(0.));
+                    let old_page = self.page;
                     ui.add(egui::DragValue::new(&mut self.page).range(1..=count));
                     ui.weak(count.to_string());
                     if ui
@@ -1301,6 +1427,9 @@ impl Editor {
                         .clicked()
                     {
                         self.page += 1;
+                    }
+                    if old_page != self.page {
+                        self.pages.jump = Some(self.page);
                     }
                     ui.separator();
                     if ui
@@ -1325,7 +1454,10 @@ impl Editor {
                         self.zoom = (self.zoom + 0.1).min(4.);
                     }
                     if ui
-                        .add_enabled(editable, egui::Button::new("90°"))
+                        .add_enabled(
+                            editable && self.pages.layout == Layout::Single,
+                            egui::Button::new("90°"),
+                        )
                         .on_hover_text("Putar kanan")
                         .clicked()
                     {
@@ -1419,7 +1551,9 @@ impl Editor {
             self.request(Command::Navigate(self.page));
         }
 
-        let Some(texture) = &self.texture else { return };
+        let Some(texture) = self.texture.clone() else {
+            return;
+        };
         let available = ui.available_size();
         let gutter = if wide && available.x > 490. && (self.left || self.right) {
             116.
@@ -1449,12 +1583,21 @@ impl Editor {
                                 && self.leave.is_none()
                                 && !read_only
                                 && (self.placement.is_some() || self.tab == Inspector::Text);
+                            let drawing = !self.busy
+                                && !read_only
+                                && self.leave.is_none()
+                                && (self.marks.ink || self.marks.image.is_some());
                             let response =
-                                ui.add(egui::Image::new((texture.id(), size)).sense(if interact {
+                                ui.add(egui::Image::new((texture.id(), size)).sense(if drawing {
+                                    egui::Sense::click_and_drag()
+                                } else if interact {
                                     egui::Sense::click()
                                 } else {
                                     egui::Sense::hover()
                                 }));
+                            if drawing {
+                                self.draw_marks(ui, &response, page_size);
+                            }
                             let bounds = response.rect;
                             if self.tab == Inspector::Search
                                 && self.searched
@@ -1558,6 +1701,18 @@ fn page_rect(coords: &Value, bounds: Rect, size: [f32; 2]) -> Option<Rect> {
 fn worker(rx: Receiver<(Command, Inspector)>, tx: Sender<Event>, ctx: &egui::Context) {
     let mut session: Option<EditSession> = None;
     while let Ok((command, tab)) = rx.recv() {
+        if let Command::Tile(page, thumb, reply) = command {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                session
+                    .as_mut()
+                    .ok_or("Dokumen belum tersedia.")?
+                    .raster(page, if thumb { 136. } else { 1150. })
+            }))
+            .unwrap_or_else(|_| Err("Pratinjau gagal.".into()));
+            let _ = reply.send(result);
+            ctx.request_repaint();
+            continue;
+        }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if let Command::Open(path, password) = command {
                 let mut opened =
@@ -1592,12 +1747,17 @@ fn worker(rx: Receiver<(Command, Inspector)>, tx: Sender<Event>, ctx: &egui::Con
                     ));
                     false
                 }
+                Command::Export(path) => {
+                    session.export(&path)?;
+                    message = Some(format!("Ekspor tersimpan di {}", path.display()));
+                    false
+                }
                 Command::Save(path) => {
                     session.save(&path)?;
                     message = Some(format!("Tersimpan di {}", path.display()));
                     false
                 }
-                Command::Open(..) => unreachable!(),
+                Command::Open(..) | Command::Tile(..) => unreachable!(),
             };
             Ok::<_, String>(Event::View(session.view(tab, render)?, None, message))
         }));

@@ -38,11 +38,89 @@ fn fetch() -> Check {
     compare(&body, CURRENT)
 }
 
+#[cfg(any(windows, test))]
+fn verified_download(version: &Version, mut output: impl std::io::Write) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    const FILE: &str = "vitopdf-windows-x64.exe";
+    let base = format!("https://github.com/rafaelvitoadrian/VitoPDF/releases/download/v{version}");
+    let client = reqwest::blocking::Client::builder()
+        .https_only(true)
+        .user_agent("VitoPDF")
+        .timeout(Duration::from_secs(240))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let get = |file: &str| {
+        client
+            .get(format!("{base}/{file}"))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| "Aset rilis tidak tersedia. Periksa koneksi dan coba lagi.")
+    };
+    let mut sums = String::new();
+    get("SHA256SUMS.txt")?
+        .take(8192)
+        .read_to_string(&mut sums)
+        .map_err(|e| e.to_string())?;
+    let expected = sums
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            (parts.next() == Some(FILE)
+                && hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then_some(hash)
+        })
+        .ok_or("Checksum rilis tidak valid.")?;
+    let mut exe = get(FILE)?;
+    let mut buf = [0; 65536];
+    let mut hash = Sha256::new();
+    let mut size = 0;
+    loop {
+        let n = exe.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        size += n;
+        if size > 512 * 1024 * 1024 {
+            return Err("Ukuran pembaruan terlalu besar.".into());
+        }
+        hash.update(&buf[..n]);
+        output.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    if size == 0
+        || !hash
+            .finalize()
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| u8::from_str_radix(&expected[2 * i..2 * i + 2], 16) == Ok(*byte))
+    {
+        return Err("SHA-256 tidak cocok. Pembaruan dibatalkan.".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install(version: &Version) -> Result<(), String> {
+    let mut file = tempfile::Builder::new()
+        .suffix(".exe")
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    verified_download(version, &mut file)?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    let path = file.into_temp_path();
+    self_replace::self_replace(&path).map_err(|e| format!("Gagal memasang pembaruan. {e}"))
+}
+
 #[derive(Default)]
 pub struct Updates {
     pending: Option<mpsc::Receiver<Check>>,
     result: Option<Check>,
     open: bool,
+    #[cfg(windows)]
+    download: Option<mpsc::Receiver<Result<(), String>>>,
+    #[cfg(windows)]
+    installed: Option<Result<(), String>>,
 }
 
 impl Updates {
@@ -59,14 +137,21 @@ impl Updates {
         });
     }
 
+    pub fn check(&mut self, ctx: &egui::Context) {
+        self.open = true;
+        #[cfg(windows)]
+        if self.download.is_some() || matches!(self.installed, Some(Ok(()))) {
+            return;
+        }
+        self.start(ctx.clone());
+    }
     pub fn button(&mut self, ui: &mut egui::Ui) {
         if ui
             .button("Update")
             .on_hover_text("Cek rilis VitoPDF di GitHub")
             .clicked()
         {
-            self.open = true;
-            self.start(ui.ctx().clone());
+            self.check(ui.ctx());
         }
     }
 
@@ -80,6 +165,25 @@ impl Updates {
             if self.result.is_some() {
                 self.pending = None;
             }
+        }
+        #[cfg(windows)]
+        if let Some(rx) = &self.download {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.installed = Some(result);
+                    self.download = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.installed = Some(Err("Unduhan terhenti.".into()));
+                    self.download = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => (),
+            }
+        }
+        #[cfg(windows)]
+        if self.download.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.open = true;
         }
         let mut open = self.open;
         egui::Window::new("Pembaruan VitoPDF")
@@ -99,6 +203,26 @@ impl Updates {
                     }
                     Some(Ok(Some(v))) => {
                         ui.strong(format!("Versi {v} tersedia."));
+                        #[cfg(windows)]
+                        if self.download.is_some() {
+                            ui.label("Mengunduh dan memverifikasi SHA-256…");
+                        } else if matches!(self.installed, Some(Ok(()))) {
+                            ui.label("Terpasang. Simpan pekerjaan dan buka ulang VitoPDF.");
+                        } else {
+                            if let Some(Err(error)) = &self.installed {
+                                ui.label(error);
+                            }
+                            if ui.button("Unduh dan pasang").clicked() {
+                                let version = v.clone();
+                                let ctx = ctx.clone();
+                                let (tx, rx) = mpsc::channel();
+                                self.download = Some(rx);
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(install(&version));
+                                    ctx.request_repaint();
+                                });
+                            }
+                        }
                         ui.hyperlink_to("Unduh dari GitHub Releases", RELEASE);
                     }
                     Some(Err(msg)) => {
@@ -133,6 +257,12 @@ mod tests {
     }
     #[test]
     #[ignore = "needs access to GitHub"]
+    fn verify_release_asset() {
+        let tag = std::env::var("VITO_TEST_VERSION").unwrap_or_else(|_| "0.3.0".into());
+        verified_download(&Version::parse(&tag).unwrap(), std::io::sink()).unwrap();
+    }
+    #[test]
+    #[ignore = "needs GitHub"]
     fn live_repository() {
         fetch().unwrap();
     }

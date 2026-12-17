@@ -2,7 +2,7 @@
 
 Studio PDF desktop dengan **pemrosesan PDF offline** yang dibangun dengan **Rust** (`eframe` / `egui` + `lopdf`), dikemas menjadi satu file eksekusi tunggal (`vitopdf.exe`) tanpa instalasi.
 
-Tombol **Update** hanya menghubungi [GitHub Releases VitoPDF](https://github.com/rafaelvitoadrian/VitoPDF/releases/latest) saat diklik. Aplikasi membandingkan versi stabil dengan versi terpasang dan menyediakan tautan unduh jika tersedia. Dokumen tidak dikirim dan pembaruan tidak dipasang otomatis.
+Tombol **Update** hanya menghubungi [GitHub Releases VitoPDF](https://github.com/rafaelvitoadrian/VitoPDF/releases/latest) saat diklik. Aplikasi membandingkan versi stabil dengan versi terpasang dan menyediakan tautan unduh jika tersedia. Di Windows x64, pilih **Unduh dan pasang** untuk mengunduh EXE dan mencocokkan SHA-256 dengan `SHA256SUMS.txt` dari rilis yang sama. Simpan pekerjaan lalu buka ulang aplikasi. Pemeriksaan ini memvalidasi integritas unduhan. Dokumen tidak dikirim.
 
 Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak pernah dimodifikasi; setiap hasil disimpan secara atomik ke folder hasil yang dapat dipilih (bawaan `vitopdf_output/`) dengan batas masukan **256 MiB per file**. Hasil boleh melebihi ukuran tersebut.
 
@@ -18,13 +18,17 @@ Seluruh pemrosesan dilakukan secara lokal di perangkat Anda. File sumber tidak p
 
 ### Mode Edit PDF
 
-Klik **Buka PDF** (Ctrl+O) atau seret PDF ke beranda. Gunakan **Ctrl+K** untuk mencari alat di beranda. Daftar terakhir dibuka hanya tersimpan selama sesi berjalan.
+Klik **Buka PDF** (Ctrl+O) atau seret PDF ke beranda. Gunakan **Ctrl+K** untuk mencari perintah di beranda, ruang alat, atau editor. Daftar terakhir dibuka hanya tersimpan selama sesi berjalan.
 
-Di editor, gunakan **Buka PDF → Buka di tab baru…** untuk membuka dokumen lain dan menu **Tab** untuk berpindah. **Baca** menyembunyikan panel samping. Klik **Semua alat** untuk menampilkan kembali alat. Alat ada di kiri, halaman asli di tengah, dan properti di kanan. Di jendela sempit, panel alat dan properti bisa dilipat.
+Di editor, gunakan **Buka PDF → Buka di tab baru…** untuk membuka dokumen lain dan klik nama file pada bilah tab untuk berpindah. **Baca** menyembunyikan panel samping. Klik **Semua alat** untuk menampilkan kembali alat. Alat ada di kiri, halaman asli di tengah, dan properti di kanan. Di jendela sempit, panel alat dan properti bisa dilipat.
 
+- **Tampilan** menyediakan satu halaman, dua halaman, dan gulir berkelanjutan. Klik halaman untuk kembali mengedit. Di panel **Halaman**, seret thumbnail ke posisi tujuan.
+- **Ekspor PDF** menyimpan dokumen ke DOCX, XLSX (satu lembar per halaman), atau halaman aktif ke PNG. Excel memisahkan kolom berdasarkan posisi teks. Hasil bisa berbeda dari tata letak asli.
+- **Anotasi** menyorot, menggarisbawahi, mencoret frasa, atau menambahkan goresan bebas. Klik **Terapkan** setelah menggambar.
+- **Redaksi** menghapus semua kecocokan teks pada PDF tanpa tanda tangan digital. Simpan sebagai salinan dan periksa hasilnya. Periksa terpisah gambar, bookmark, komentar, dan lampiran yang mungkin memuat informasi sensitif.
 - **Cari teks** (Ctrl+F) menyorot kecocokan dan menampilkan hingga 200 hasil. **Bookmark** menandai halaman dan menavigasi dokumen.
 - **Pindai & OCR** mengenali teks pada halaman pemindaian jika model OCR tertanam. **Lindungi PDF** menetapkan kata sandi sebelum menyimpan salinan.
-- **Tanda tangan** menggunakan sertifikat PKCS#12 lokal untuk menyimpan salinan bertanda tangan. Dokumen kerja tetap terbuka.
+- **Tanda tangan** dapat berupa gambar atau goresan tangan untuk penanda visual. Untuk tanda tangan digital, gunakan sertifikat PKCS#12 lokal untuk menyimpan salinan bertanda tangan. Dokumen kerja tetap terbuka.
 - **Edit teks** memilih paragraf dari halaman atau daftar. **Tambah teks** menempatkan teks baru pada titik yang dipilih.
 - **Komentar** menambah atau menghapus catatan. **Isi formulir** mengubah nilai field interaktif yang dapat diedit.
 - **Atur halaman** memutar, menggeser, menduplikasi, menghapus, atau menyisipkan halaman kosong maupun halaman dari PDF lain. Gunakan **Urungkan** dan **Ulangi** untuk meninjau perubahan.
@@ -167,8 +171,8 @@ GitHub Actions menjalankan uji unit di Windows dan validasi independen qpdf di L
 - **Release** ([.github/workflows/release.yml](.github/workflows/release.yml)): berjalan otomatis saat Anda mendorong tag versi `v*` (atau dijalankan manual lewat tab *Actions*):
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 Workflow akan membangun `vitopdf-windows-x64.exe`, membuat checksum `SHA256SUMS.txt`, dan mempublikasikan halaman **GitHub Release** secara otomatis.

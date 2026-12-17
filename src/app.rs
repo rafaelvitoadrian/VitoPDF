@@ -366,6 +366,7 @@ enum SplitModeChoice {
 
 pub struct VitoPdfApp {
     updates: crate::update::Updates,
+    commands: crate::palette::Palette,
     recent: Vec<PathBuf>,
     search: String,
     dark_mode: bool,
@@ -414,6 +415,7 @@ impl Default for VitoPdfApp {
         let output_files = pdf_ops::list_output_files(&output_dir);
         Self {
             updates: Default::default(),
+            commands: Default::default(),
             recent: vec![],
             search: String::new(),
             dark_mode: false,
@@ -1174,9 +1176,11 @@ impl eframe::App for VitoPdfApp {
             ) {
                 Some(crate::editor::EditorAction::NewTab(path)) => {
                     let next = crate::editor::Editor::new(ctx, Some(path));
+                    editor.suspend();
                     self.other_tabs.push(std::mem::replace(editor, next));
                 }
                 Some(crate::editor::EditorAction::Switch(index)) => {
+                    editor.suspend();
                     std::mem::swap(editor, &mut self.other_tabs[index]);
                 }
                 Some(crate::editor::EditorAction::CloseTab) => {
@@ -1197,6 +1201,24 @@ impl eframe::App for VitoPdfApp {
             }
             self.render_output_settings(ctx);
             return;
+        }
+        if !self.output_settings
+            && self.reader.is_none()
+            && !matches!(self.status, JobStatus::Running(_))
+        {
+            let mut labels = vec!["Buka PDF", "Folder hasil", "Ganti tema", "Update VitoPDF"];
+            labels.extend(Tool::ALL.iter().map(Tool::title));
+            match self.commands.show(ctx, &labels) {
+                Some(0) => self.pick_document(ctx),
+                Some(1) => self.open_output_folder_view(),
+                Some(2) => {
+                    self.dark_mode = !self.dark_mode;
+                    self.apply_theme(ctx);
+                }
+                Some(3) => self.updates.check(ctx),
+                Some(i) => self.select_tool(Tool::ALL[i - 4]),
+                None => (),
+            }
         }
         self.handle_dropped_files(ctx);
 
